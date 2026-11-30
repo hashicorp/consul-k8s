@@ -12,14 +12,14 @@
     "TestAPIGateway_GatewayClassConfig": 138
   },
   "api-gateway-external": {
-    "TestAPIGateway_ExternalServers": 216.0
+    "TestAPIGateway_ExternalServers": 490.02
   },
   "basic": {
     "TestBasicInstallation": 254.67
   },
   "cli": {
     "TestInstall": 381.5,
-    "TestUpgrade": 225.67
+    "TestUpgrade": 245.87
   },
   "config-entries": {
     "TestController_NotSecure_NoVault": 540,
@@ -39,7 +39,8 @@
     "TestConnectInject_ExternalServers": 401.6,
     "TestConnectInject_MultiportServices": 432.53,
     "TestConnectInject_MultiportRegistrationGate": 93.75,
-    "TestFeatureGate_ExternalServers": 297.94
+    "TestFeatureGate_ExternalServers": 297.94,
+    "TestConnectInject_EvictedPodIsDeregistered": 792.09
   },
   "connect-lifecycle": {
     "TestConnectInject_ProxyLifecycleShutdown_NotSecure_DrainListeners_GracePeriod5": 370,
@@ -66,9 +67,9 @@
     "TestConsulDNS_SecureNoInjectDNSProxy_NonPrivilegedPort": 136
   },
   "metrics": {
-    "TestComponentMetrics": 93.81,
-    "TestAppMetrics": 165.36,
-    "TestAppMetricsMultiplePorts_PortDown": 355.98
+    "TestComponentMetrics": 107.85,
+    "TestAppMetrics": 182.2,
+    "TestAppMetricsMultiplePorts_PortDown": 377.27
   },
   "partitions": {
     "TestPartitions_Connect_DefaultNamespace": 553,
@@ -104,8 +105,8 @@
     "TestFailover_Connect_SecureFailover": 1080
   },
   "snapshot-agent": {
-    "TestSnapshotAgent_K8sSecret": 92.55,
-    "TestSnapshotAgent_Vault": 69.42
+    "TestSnapshotAgent_K8sSecret": 117.89,
+    "TestSnapshotAgent_Vault": 79.34
   },
   "sync": {
     "TestSyncCatalogNamespaces": 465.98,
@@ -122,10 +123,11 @@
     "TestTerminatingGatewayNamespaceMirroring_ExternalDefaultOthersNonDefault_NotSecure": 224,
     "TestTerminatingGatewayNamespaceMirroring_ExternalDefaultOthersNonDefault_Secure": 224,
     "TestTerminatingGatewaySingleNamespace": 360,
-    "TestTerminatingGateway": 298.54
+    "TestTerminatingGateway": 298.54,
+    "TestTerminatingGatewayDestinations": 308.34
   },
   "vault": {
-    "TestVault_Partitions": 207.1,
+    "TestVault_Partitions": 221.75,
     "TestVault": 527.06,
     "TestVault_TLSAutoReload": 299.58
   },
