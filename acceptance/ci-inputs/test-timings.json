@@ -8,10 +8,11 @@
     "TestAPIGateway_Scaling_EnterpriseGateEnabledPreservesManualScale": 193,
     "TestAPIGateway_Scaling_EnterpriseGateEnabledStaticReplicas": 192,
     "TestAPIGateway_Scaling_EnterpriseGateEnabledControllerManagedHPA": 183,
-    "TestAPIGateway_Scaling_EnterpriseGateDisabledIgnoresGatewayAnnotations": 163,
+    "TestAPIGateway_Scaling_EnterpriseGateDisabledIgnoresGatewayAnnotations": 184.52,
     "TestAPIGateway_GatewayClassConfig": 138,
     "TestAPIGateway_KitchenSink": 169.51,
-    "TestAPIGateway_Scaling_UserManagedHPATakesPrecedenceOverAnnotations": 187.63
+    "TestAPIGateway_Scaling_UserManagedHPATakesPrecedenceOverAnnotations": 187.63,
+    "TestAPIGateway_EntTLSTermination": 123.31
   },
   "api-gateway-external": {
     "TestAPIGateway_ExternalServers": 490.02
@@ -56,15 +57,15 @@
     "TestConsulDNSProxy_WithPartitionsAndCatalogSync_NotSecure_PrivilegedPort": 514,
     "TestConsulDNSProxy_WithPartitionsAndCatalogSync_Secure_PrivilegedPort": 514,
     "TestConsulDNSProxy_WithPartitionsAndCatalogSync_NotSecure_NonPrivilegedPort": 514,
-    "TestConsulDNSProxy_WithPartitionsAndCatalogSync_Secure_NonPrivilegedPort": 516.88,
+    "TestConsulDNSProxy_WithPartitionsAndCatalogSync_Secure_NonPrivilegedPort": 550.9,
     "TestConsulDNS_NoTLSNoProxy_PrivilegedPort": 136,
     "TestConsulDNS_NoTLSDNSProxy_PrivilegedPort": 136,
-    "TestConsulDNS_SecureNoProxy_PrivilegedPort": 136,
+    "TestConsulDNS_SecureNoProxy_PrivilegedPort": 201.5,
     "TestConsulDNS_SecureDNSProxy_PrivilegedPort": 136,
-    "TestConsulDNS_SecureNoInjectDNSProxy_PrivilegedPort": 136,
+    "TestConsulDNS_SecureNoInjectDNSProxy_PrivilegedPort": 142.87,
     "TestConsulDNS_NoTLSNoProxy_NonPrivilegedPort": 136,
-    "TestConsulDNS_NoTLSDNSProxy_NonPrivilegedPort": 136,
-    "TestConsulDNS_SecureNoProxy_NonPrivilegedPort": 143.34,
+    "TestConsulDNS_NoTLSDNSProxy_NonPrivilegedPort": 150.02,
+    "TestConsulDNS_SecureNoProxy_NonPrivilegedPort": 191.61,
     "TestConsulDNS_SecureDNSProxy_NonPrivilegedPort": 151.21,
     "TestConsulDNS_SecureNoInjectDNSProxy_NonPrivilegedPort": 136
   },
@@ -114,9 +115,9 @@
     "TestSnapshotAgent_Vault": 79.34
   },
   "sync": {
-    "TestSyncCatalogNamespaces": 465.98,
+    "TestSyncCatalogNamespaces": 471.84,
     "TestSyncCatalog": 223.78,
-    "TestSyncCatalogWithIngress": 226.84
+    "TestSyncCatalogWithIngress": 235.45
   },
   "terminating-gateway": {
     "TestTerminatingGatewayNamespaceMirroring_AllDefault_NotSecure": 224,
@@ -129,7 +130,8 @@
     "TestTerminatingGatewayNamespaceMirroring_ExternalDefaultOthersNonDefault_Secure": 224,
     "TestTerminatingGatewaySingleNamespace": 360,
     "TestTerminatingGateway": 298.54,
-    "TestTerminatingGatewayDestinations": 308.34
+    "TestTerminatingGatewayDestinations": 308.34,
+    "TestTerminatingGateway_MultipleGatewaysServiceSelector": 95.45
   },
   "vault": {
     "TestVault_Partitions": 221.75,
