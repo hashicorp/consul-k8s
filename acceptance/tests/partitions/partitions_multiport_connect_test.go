@@ -277,9 +277,13 @@ func runPartitionsConnectMultiport(t *testing.T, aclsEnabled bool, gatewayMode s
 
 	if checkDenied {
 		logger.Log(t, "checking that cross-partition connections fail before intentions are configured")
-		k8s.CheckStaticServerHTTPConnectionFailing(t, secondaryClientOpts, StaticClientName, upstreamAPIURL)
-		k8s.CheckStaticServerHTTPConnectionFailing(t, secondaryClientOpts, StaticClientName, upstreamMetricsURL)
-		k8s.CheckStaticServerHTTPConnectionFailing(t, secondaryClientOpts, StaticClientName, upstreamAdminURL)
+		checkDeniedConnection := k8s.CheckStaticServerHTTPConnectionFailing
+		if useTproxyClient {
+			checkDeniedConnection = k8s.CheckStaticServerConnectionFailing
+		}
+		checkDeniedConnection(t, secondaryClientOpts, StaticClientName, upstreamAPIURL)
+		checkDeniedConnection(t, secondaryClientOpts, StaticClientName, upstreamMetricsURL)
+		checkDeniedConnection(t, secondaryClientOpts, StaticClientName, upstreamAdminURL)
 		createMultiportIntention()
 	}
 
