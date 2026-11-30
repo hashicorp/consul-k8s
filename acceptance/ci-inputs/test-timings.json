@@ -9,13 +9,15 @@
     "TestAPIGateway_Scaling_EnterpriseGateEnabledStaticReplicas": 192,
     "TestAPIGateway_Scaling_EnterpriseGateEnabledControllerManagedHPA": 183,
     "TestAPIGateway_Scaling_EnterpriseGateDisabledIgnoresGatewayAnnotations": 163,
-    "TestAPIGateway_GatewayClassConfig": 138
+    "TestAPIGateway_GatewayClassConfig": 138,
+    "TestAPIGateway_KitchenSink": 169.51,
+    "TestAPIGateway_Scaling_UserManagedHPATakesPrecedenceOverAnnotations": 187.63
   },
   "api-gateway-external": {
     "TestAPIGateway_ExternalServers": 490.02
   },
   "basic": {
-    "TestBasicInstallation": 254.67
+    "TestBasicInstallation": 260.91
   },
   "cli": {
     "TestInstall": 381.5,
@@ -103,6 +105,9 @@
   "sameness": {
     "TestFailover_Connect_DefaultFailover": 1080,
     "TestFailover_Connect_SecureFailover": 1080
+  },
+  "server": {
+    "TestServerRestart": 102.7
   },
   "snapshot-agent": {
     "TestSnapshotAgent_K8sSecret": 117.89,
