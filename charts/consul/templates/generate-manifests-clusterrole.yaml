@@ -15,16 +15,15 @@ metadata:
     "helm.sh/hook-delete-policy": before-hook-creation
 
 rules:
+  # The generate-manifests command only reads (lists) existing objects and
+  # writes them as YAML to the PVC. It never creates or updates cluster objects,
+  # so this role is read-only.
   - apiGroups:
     - consul.hashicorp.com
     resources:
-    - gatewayclassconfigs
-    - serviceintentions
     - gatewaypolicies
     verbs:
     - get
-    - update
-    - create
     - list
   - apiGroups:
     - gateway.networking.k8s.io
