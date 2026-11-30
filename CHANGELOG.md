@@ -1,3 +1,34 @@
+## 2.1.1 (November 30, 2026)
+
+SECURITY:
+
+* Pin `github.com/klauspost/compress` to v1.19.0 to address vulnerability [[CVE-2026-63209](https://osv.dev/vulnerability/CVE-2026-63209)] in the acceptance and control-plane submodules.
+Upgrade `golang.org/x/crypto` to v0.58.0 and `golang.org/x/net` to v0.62.0 in the `go-discover` build of the control-plane Dockerfile.
+Upgrade `github.com/go-jose/go-jose/v4` to v4.1.6 in the CLI submodule.
+Upgrade `tornado` to 6.6.1 in the `gateway-api-0.7.1-custom` docs requirements to address vulnerability [[GHSA-r4j5-9xpp-3985](https://osv.dev/vulnerability/GHSA-r4j5-9xpp-3985)]. [[GH-5825](https://github.com/hashicorp/consul-k8s/issues/5825)]
+* Upgrade `golang.org/x/net` to v0.62.0 and `golang.org/x/crypto` to v0.59.0 in the `go-discover` build of the `discover` binary shipped in the control-plane image to address vulnerability [[GO-2026-6860](https://pkg.go.dev/vuln/GO-2026-6860)] (CVE-2026-78661). [[GH-5823](https://github.com/hashicorp/consul-k8s/issues/5823)]
+* Upgrade `golang.org/x/net` to v0.62.0 to address vulnerabilities [[GO-2026-6860](https://pkg.go.dev/vuln/GO-2026-6860)] (CVE-2026-78661) and [[GO-2026-6866](https://pkg.go.dev/vuln/GO-2026-6866)] (CVE-2026-97045) in the CLI, CNI, acceptance and control-plane submodules.
+Upgrade `golang.org/x/crypto` to v0.58.1-0.20261009181718-2f1f834330b2 to address vulnerability [[GO-2026-5932](https://pkg.go.dev/vuln/GO-2026-5932)] in the CLI, acceptance and control-plane submodules. The CLI also upgrades `helm.sh/helm/v3` to v3.22.1, which no longer depends on the unmaintained `golang.org/x/crypto/openpgp` package.
+Upgrade `github.com/go-jose/go-jose/v4` to v4.1.6 to address vulnerability [[GHSA-mgcc-cww5-fp2q](https://osv.dev/vulnerability/GHSA-mgcc-cww5-fp2q)] (CVE-2026-116587) in the acceptance and control-plane submodules. [[GH-5802](https://github.com/hashicorp/consul-k8s/issues/5802)]
+* Upgrade `soupsieve` to `4.0.0` in the `gateway-api-0.7.1-custom` requirements to address [[CVE-2026-126190](https://osv.dev/vulnerability/CVE-2026-126190)] and [[CVE-2026-126191](https://osv.dev/vulnerability/CVE-2026-126191)], and upgrade `go.opentelemetry.io/otel` dependencies to `v1.47.0` across the monorepo to address [[CVE-2026-128085](https://osv.dev/vulnerability/CVE-2026-128085)]. [[GH-5836](https://github.com/hashicorp/consul-k8s/issues/5836)]
+* build: pin `go.opentelemetry.io/otel` and `go.opentelemetry.io/otel/trace` to v1.47.0 in the bundled `discover` binary to address GHSA-q7gw-24fr-5p69, GO-2026-6974 and GO-2026-6975 [[GH-5856](https://github.com/hashicorp/consul-k8s/issues/5856)]
+* build: upgrade Go to 1.26.11 [[GH-5856](https://github.com/hashicorp/consul-k8s/issues/5856)]
+
+IMPROVEMENTS:
+
+* build: bump consul sub-packages to latest patch releases: `consul/api` to v1.35.1, `consul/sdk` to v0.19.1, `consul/proto-public` to v0.9.1, `consul/envoyextensions` to v0.11.2 and `consul/troubleshoot` to v0.10.2 [[GH-5854](https://github.com/hashicorp/consul-k8s/issues/5854)]
+* crd: The Mesh webhook rejects new or changed `spec.tls.outgoing.ecdhCurves` without `P-256` when TLS 1.2 can be negotiated, matching Consul's mesh config entry validation, and the Mesh CRD enforces the same rule on updates. Existing resources with an unchanged outgoing list keep reconciling on every supported Kubernetes version. Incoming lists and unchanged outgoing lists produce admission warnings instead. [[GH-5783](https://github.com/hashicorp/consul-k8s/issues/5783)]
+* terminating-gateway: When consul-k8s manages the ACLs, the TerminatingGateway controller now reconciles each gateway every 5 minutes. This links linked-service policies again if a concurrent `server-acl-init` role update removed them. The controller no longer writes the terminating gateway role when its policy links did not change. [[GH-5844](https://github.com/hashicorp/consul-k8s/issues/5844)]
+
+BUG FIXES:
+
+* control-plane: Retry the Consul Enterprise license check performed at startup of inject-connect on transient errors (connection failures, 408, 429 and 5xx responses) instead of failing on the first attempt, so a Consul server that is not yet ready no longer causes the distribution to be misdetected. [[GH-5796](https://github.com/hashicorp/consul-k8s/issues/5796)]
+* crd: Fix the Mesh CRD validation rule so `ecdhCurves` can be set without `tlsMinVersion`. Previously such resources were rejected with `no such key: tlsMinVersion`. [[GH-5783](https://github.com/hashicorp/consul-k8s/issues/5783)]
+* helm: Fix default `ai.inferenceGateway.image`, `ai.agent.image` and `ai.mcpServer.image` to published `hashicorp/csl-inf-rt:1.0.0-ent` and `hashicorp/csl-mcp-sc:1.0.0-ent` images. [[GH-5851](https://github.com/hashicorp/consul-k8s/issues/5851)]
+* helm: Fix snapshot-agent ACL login failures when Consul namespace mirroring is enabled by no longer injecting the mirrored CONSUL_NAMESPACE into the snapshot-agent container. The agent authenticates and registers its consul-snapshot service in the default Consul namespace; the configured admin partition and workload namespace mirroring are unchanged. [[GH-5798](https://github.com/hashicorp/consul-k8s/issues/5798)]
+* server-acl-init: Fix ACL Role not being updated on re-run. `updateOrCreateACLRole` was writing back the stale object read from Consul instead of the desired state, causing policy assignments to never be updated after the initial install. [[GH-5683](https://github.com/hashicorp/consul-k8s/issues/5683)]
+* server-acl-init: Fix a regression where each run of `server-acl-init` removed policy links and identities that other components or operators added to its ACL roles, such as the linked-service policy links on the terminating gateway role. `server-acl-init` now adds missing policy links and removes only obsolete links to policies that it owns. [[GH-5844](https://github.com/hashicorp/consul-k8s/issues/5844)]
+
 ## 2.1.0 (October 23, 2026)
 
 > NOTE: Consul K8s 2.1.x is compatible with Consul 2.1.x and Consul Dataplane 2.1.x. Refer to our [compatibility matrix](https://developer.hashicorp.com/consul/docs/k8s/compatibility) for more info.
