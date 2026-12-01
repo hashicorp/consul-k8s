@@ -3,8 +3,7 @@
 SECURITY:
 
 * Pin `github.com/klauspost/compress` to v1.19.0 to address vulnerability [[CVE-2026-63209](https://osv.dev/vulnerability/CVE-2026-63209)] in the acceptance and control-plane submodules.
-Upgrade `gateway-api-0.7.1-custom` to v0.1.11 and Go to 1.26.10. [[GH-5825](https://github.com/hashicorp/consul-k8s/issues/5825)]
-* Upgrade `golang.org/x/net` to v0.62.0 and `golang.org/x/crypto` to v0.59.0 in the `go-discover` build of the `discover` binary shipped in the control-plane image to address vulnerability [[GO-2026-6860](https://pkg.go.dev/vuln/GO-2026-6860)] (CVE-2026-78661). [[GH-5823](https://github.com/hashicorp/consul-k8s/issues/5823)]
+Upgrade `gateway-api-0.7.1-custom` to v0.1.11 [[GH-5825](https://github.com/hashicorp/consul-k8s/issues/5825)]
 * Upgrade `golang.org/x/net` to v0.62.0 to address vulnerabilities [[GO-2026-6860](https://pkg.go.dev/vuln/GO-2026-6860)] (CVE-2026-78661) and [[GO-2026-6866](https://pkg.go.dev/vuln/GO-2026-6866)] (CVE-2026-97045) in the CLI, CNI, acceptance and control-plane submodules.
 Upgrade `golang.org/x/crypto` to v0.58.1-0.20261009181718-2f1f834330b2 to address vulnerability [[GO-2026-5932](https://pkg.go.dev/vuln/GO-2026-5932)] in the CLI, acceptance and control-plane submodules. The CLI also upgrades `helm.sh/helm/v3` to v3.21.4, which no longer depends on the unmaintained `golang.org/x/crypto/openpgp` package.
 Upgrade `github.com/go-jose/go-jose/v4` to v4.1.6 to address vulnerability [[GHSA-mgcc-cww5-fp2q](https://osv.dev/vulnerability/GHSA-mgcc-cww5-fp2q)] (CVE-2026-116587) in the acceptance and control-plane submodules. [[GH-5802](https://github.com/hashicorp/consul-k8s/issues/5802)]
