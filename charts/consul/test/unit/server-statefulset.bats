@@ -3309,17 +3309,17 @@ MIICFjCCAZsCCQCdwLtdjbzlYzAKBggqhkjOPQQDAjB0MQswCQYDVQQGEwJDQTEL' \
       -s templates/server-statefulset.yaml \
       . | tee /dev/stderr |
       yq -r '.spec.template.spec.terminationGracePeriodSeconds' | tee /dev/stderr)
-  [ "${actually} = "30" ]
+  [ "${actually}" = "30" ]
 }
 
 @test "server/StatefulSet: terminationGracePeriodSeconds can be set" {
   cd `chart_dir`
   local actual=$(helm template \
       -s templates/server-statefulset.yaml \
-      --set 'server.terminationGracePeriodSeconds=120'
+      --set 'server.terminationGracePeriodSeconds=120' \
       . | tee /dev/stderr |
       yq -r '.spec.template.spec.terminationGracePeriodSeconds' | tee /dev/stderr)
-  [ "${actually}" = "120" ]
+  [ "${actual}" = "120" ]
 }
 
 @test "server/StatefulSet: no preStop hook by default" {
@@ -3328,7 +3328,7 @@ MIICFjCCAZsCCQCdwLtdjbzlYzAKBggqhkjOPQQDAjB0MQswCQYDVQQGEwJDQTEL' \
       -s templates/server-statefulset.yaml \
       . | tee /dev/stderr |
       yq -r '.spec.template.spec.containers[0].lifecycle' | tee /dev/stderr)
-  [ "${actually}" = "null" ]
+  [ "${actual}" = "null" ]
 }
 
 @test "server/StatefulSet: preStop hook set when preStopHook is set" {
