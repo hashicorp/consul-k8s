@@ -1222,6 +1222,28 @@ server:
   # documentation for more information.
   updatePartition: 0
 
+  # Seconds Kubernetes waits for a server pod to terminate gracefully before
+  # forcefully killing it. Increase this to give a server (especially a leader)
+  # time to leave the cluster cleanly.
+  # @type: integer
+  terminationGracePeriodSeconds: 30
+
+  # Configures a a [`preStop` lifecycle hook](https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/)
+  # on the Consul server container. The value is a Kubernetes lifecycle handler
+  # (`exec`, `sleep`, etc.) and is empty by default, meaning no hook.
+  # The hook runs before the container receives the SIGTERM and counts against
+  # `terminationGracePeriodSeconds`.
+  #
+  # Example:
+  #
+  # ```yaml
+  # preStopHook:
+  #   exec:
+  #     command: ["/bin/sh", "-c", "sleep 15"]
+  # ```
+  # @type: map
+  preStopHook: {}
+
   # This configures the [`PodDisruptionBudget`](https://kubernetes.io/docs/tasks/run-application/configure-pdb/)
   # for the server cluster.
   disruptionBudget:
