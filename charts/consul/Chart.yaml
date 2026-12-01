@@ -16,7 +16,7 @@ annotations:
   artifacthub.io/prerelease: false
   artifacthub.io/images: |
     - name: consul
-      image: docker.mirror.hashicorp.services/hashicorppreview/consul:1.21.20
+      image: docker.mirror.hashicorp.services/hashicorppreview/consul-enterprise:1.21.20
     - name: consul-k8s-control-plane
       image: docker.mirror.hashicorp.services/hashicorppreview/consul-k8s-control-plane:1.8.19
     - name: consul-dataplane
