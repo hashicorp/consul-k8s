@@ -3299,3 +3299,44 @@ MIICFjCCAZsCCQCdwLtdjbzlYzAKBggqhkjOPQQDAjB0MQswCQYDVQQGEwJDQTEL' \
   [ "$status" -eq 1 ]
   [[ "$output" =~ "globalRegistry.tokenSecretKey and tokenSecretName must both be specified." ]]
 }
+
+#--------------------------------------------------------------------
+# terminationGracePeriodSeconds / preStopHook
+
+@test "server/StatefulSet: terminationGracePeriodSeconds defaults to 30" {
+  cd `chart_dir`
+  local actual=$(helm template \
+      -s templates/server-statefulset.yaml \
+      . | tee /dev/stderr |
+      yq -r '.spec.template.spec.terminationGracePeriodSeconds' | tee /dev/stderr)
+  [ "${actually} = "30" ]
+}
+
+@test "server/StatefulSet: terminationGracePeriodSeconds can be set" {
+  cd `chart_dir`
+  local actual=$(helm template \
+      -s templates/server-statefulset.yaml \
+      --set 'server.terminationGracePeriodSeconds=120'
+      . | tee /dev/stderr |
+      yq -r '.spec.template.spec.terminationGracePeriodSeconds' | tee /dev/stderr)
+  [ "${actually}" = "120" ]
+}
+
+@test "server/StatefulSet: no preStop hook by default" {
+  cd `chart_dir`
+  local actual=$(helm template \
+      -s templates/server-statefulset.yaml \
+      . | tee /dev/stderr |
+      yq -r '.spec.template.spec.containers[0].lifecycle' | tee /dev/stderr)
+  [ "${actually}" = "null" ]
+}
+
+@test "server/StatefulSet: preStop hook set when preStopHook is set" {
+  cd `chart_dir`
+  local actual=$(helm template \
+      -s templates/server-statefulset.yaml \
+      --set 'server.preStopHook.exec.command={/bin/sh,-c,sleep 15}' \
+      . | tee /dev/stderr |
+      yq -r '.spec.template.spec.containers[0].lifecycle.preStop.exec.command | join(" ")' | tee /dev/stderr)
+  [ "${actual}" = "/bin/sh -c sleep 15" ]
+}
