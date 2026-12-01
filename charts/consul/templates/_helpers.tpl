@@ -1062,3 +1062,22 @@ true
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+Returns "true" when at least one Consul AI CRD is present in the cluster.
+Used to skip the ai-cleanup pre-upgrade hook on clusters that never enabled AI.
+helm template cannot see the cluster, so tests may set ai.cleanup.assumeCRDsPresent=true
+to exercise the pre-upgrade path.
+*/}}
+{{- define "consul.aiCRDsPresent" -}}
+{{- if or
+  (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "inferencemodelconfigs.consul.hashicorp.com")
+  (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "mcpserverconfigs.consul.hashicorp.com")
+  (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "agentconfigs.consul.hashicorp.com")
+  (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "inferencepoolconfigs.consul.hashicorp.com")
+  (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "inferencegateways.consul.hashicorp.com")
+  (and .Values.ai .Values.ai.cleanup .Values.ai.cleanup.assumeCRDsPresent)
+-}}
+true
+{{- end -}}
+{{- end -}}

@@ -13,6 +13,8 @@ cleanup_templates=(
 assert_cleanup_hooks() {
     cd `chart_dir`
     local lifecycle="$1" setting="$2" expected="$3" template manifest
+    shift 3
+    local extra_flags=("$@")
     local lifecycle_flags=()
     if [ "$lifecycle" = "upgrade" ]; then
         lifecycle_flags=(--is-upgrade)
@@ -24,6 +26,7 @@ assert_cleanup_hooks() {
             "${lifecycle_flags[@]}" \
             --set 'connectInject.enabled=true' \
             --set "$setting" \
+            "${extra_flags[@]}" \
             .
         echo "$template ($lifecycle, $setting): $output"
         [ "$status" -eq 0 ]
@@ -36,48 +39,75 @@ assert_cleanup_hooks() {
 
 #--------------------------------------------------------------------
 # Always render all cleanup resources; hooks never execute on initial install.
+# The pre-upgrade hook is added only when AI is disabled and AI CRDs are present.
+# helm template cannot see the cluster, so "CRDs present" is simulated with
+# ai.cleanup.assumeCRDsPresent=true.
 
 @test "ai/Cleanup: install with ai.enabled=true renders only pre-delete hooks" {
     assert_cleanup_hooks install ai.enabled=true pre-delete
 }
 
-@test "ai/Cleanup: install with ai.enabled=false renders pre-delete,pre-upgrade hooks" {
-    assert_cleanup_hooks install ai.enabled=false pre-delete,pre-upgrade
+@test "ai/Cleanup: install with ai.enabled=false skips pre-upgrade when AI CRDs are not present" {
+    assert_cleanup_hooks install ai.enabled=false pre-delete
 }
 
-@test "ai/Cleanup: install with ai.enabled=null renders pre-delete,pre-upgrade hooks" {
-    assert_cleanup_hooks install ai.enabled=null pre-delete,pre-upgrade
+@test "ai/Cleanup: install with ai.enabled=null skips pre-upgrade when AI CRDs are not present" {
+    assert_cleanup_hooks install ai.enabled=null pre-delete
 }
 
-@test "ai/Cleanup: install with AI absent renders pre-delete,pre-upgrade hooks" {
-    assert_cleanup_hooks install ai=null pre-delete,pre-upgrade
+@test "ai/Cleanup: install with AI absent skips pre-upgrade when AI CRDs are not present" {
+    assert_cleanup_hooks install ai=null pre-delete
 }
 
 @test "ai/Cleanup: upgrade with ai.enabled=true renders only pre-delete hooks" {
     assert_cleanup_hooks upgrade ai.enabled=true pre-delete
 }
 
-@test "ai/Cleanup: upgrade with ai.enabled=false renders pre-delete,pre-upgrade hooks" {
-    assert_cleanup_hooks upgrade ai.enabled=false pre-delete,pre-upgrade
+@test "ai/Cleanup: upgrade with ai.enabled=false skips pre-upgrade when AI CRDs are not present" {
+    assert_cleanup_hooks upgrade ai.enabled=false pre-delete
 }
 
-@test "ai/Cleanup: upgrade with ai.enabled=null renders pre-delete,pre-upgrade hooks" {
-    assert_cleanup_hooks upgrade ai.enabled=null pre-delete,pre-upgrade
+@test "ai/Cleanup: upgrade with ai.enabled=null skips pre-upgrade when AI CRDs are not present" {
+    assert_cleanup_hooks upgrade ai.enabled=null pre-delete
 }
 
-@test "ai/Cleanup: upgrade with AI absent renders pre-delete,pre-upgrade hooks" {
-    assert_cleanup_hooks upgrade ai=null pre-delete,pre-upgrade
+@test "ai/Cleanup: upgrade with AI absent skips pre-upgrade when AI CRDs are not present" {
+    assert_cleanup_hooks upgrade ai=null pre-delete
+}
+
+@test "ai/Cleanup: install with ai.enabled=false renders pre-upgrade when AI CRDs are present" {
+    assert_cleanup_hooks install ai.enabled=false pre-delete,pre-upgrade --set 'ai.cleanup.assumeCRDsPresent=true'
+}
+
+@test "ai/Cleanup: upgrade with ai.enabled=false renders pre-upgrade when AI CRDs are present" {
+    assert_cleanup_hooks upgrade ai.enabled=false pre-delete,pre-upgrade --set 'ai.cleanup.assumeCRDsPresent=true'
+}
+
+@test "ai/Cleanup: upgrade with ai.enabled=true does not render pre-upgrade even when AI CRDs are present" {
+    assert_cleanup_hooks upgrade ai.enabled=true pre-delete --set 'ai.cleanup.assumeCRDsPresent=true'
 }
 
 #--------------------------------------------------------------------
 # hook annotations
 
-@test "ai/CleanupJob: has pre-delete,pre-upgrade hook annotation" {
+@test "ai/CleanupJob: has pre-delete hook annotation when AI CRDs are not present" {
     cd `chart_dir`
     local actual=$(helm template \
         -s templates/ai-cleanup-crds-job.yaml \
         "${base_flags[@]}" \
         --is-upgrade \
+        . | tee /dev/stderr |
+        yq -r '.metadata.annotations["helm.sh/hook"]' | tee /dev/stderr)
+    [ "$actual" = "pre-delete" ]
+}
+
+@test "ai/CleanupJob: has pre-delete,pre-upgrade hook annotation when AI CRDs are present" {
+    cd `chart_dir`
+    local actual=$(helm template \
+        -s templates/ai-cleanup-crds-job.yaml \
+        "${base_flags[@]}" \
+        --is-upgrade \
+        --set 'ai.cleanup.assumeCRDsPresent=true' \
         . | tee /dev/stderr |
         yq -r '.metadata.annotations["helm.sh/hook"]' | tee /dev/stderr)
     [ "$actual" = "pre-delete,pre-upgrade" ]
@@ -130,6 +160,32 @@ assert_cleanup_hooks() {
         . | tee /dev/stderr |
         yq -r '.spec.activeDeadlineSeconds' | tee /dev/stderr)
     [ "$actual" = "120" ]
+}
+
+#--------------------------------------------------------------------
+# resources
+
+@test "ai/CleanupJob: default resources are 128Mi memory and 50m CPU" {
+    cd `chart_dir`
+    local actual=$(helm template \
+        -s templates/ai-cleanup-crds-job.yaml \
+        "${base_flags[@]}" \
+        --is-upgrade \
+        . | tee /dev/stderr |
+        yq -rc '.spec.template.spec.containers[0].resources' | tee /dev/stderr)
+    [ "${actual}" = '{"limits":{"cpu":"50m","memory":"128Mi"},"requests":{"cpu":"50m","memory":"128Mi"}}' ]
+}
+
+@test "ai/CleanupJob: resources can be overridden" {
+    cd `chart_dir`
+    local actual=$(helm template \
+        -s templates/ai-cleanup-crds-job.yaml \
+        "${base_flags[@]}" \
+        --is-upgrade \
+        --set 'ai.cleanup.resources.foo=bar' \
+        . | tee /dev/stderr |
+        yq -r '.spec.template.spec.containers[0].resources.foo' | tee /dev/stderr)
+    [ "${actual}" = "bar" ]
 }
 
 #--------------------------------------------------------------------
