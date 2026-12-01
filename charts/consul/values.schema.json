@@ -11,6 +11,29 @@
           "type": "boolean",
           "description": "Enables the AI controllers and CRDs. The combined AI agent sidecar is configured separately by ai.agent and injected into pods with the consul.hashicorp.com/ai-role=ai-agent annotation."
         },
+        "cleanup": {
+          "type": "object",
+          "description": "Configuration for the ai-cleanup Helm hook Job, which deletes AI custom resources on helm uninstall and when disabling AI.",
+          "properties": {
+            "assumeCRDsPresent": {
+              "type": "boolean",
+              "description": "When true, render the pre-upgrade hook even if AI CRDs cannot be detected via cluster lookup. Intended for tests and for environments where Helm lookup is unavailable. Normal upgrades detect leftover AI CRDs automatically."
+            },
+            "resources": {
+              "type": "object",
+              "description": "Resource requests and limits for the ai-cleanup hook Job.",
+              "properties": {
+                "requests": {
+                  "$ref": "#/definitions/resourceList"
+                },
+                "limits": {
+                  "$ref": "#/definitions/resourceList"
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
         "inferenceModel": {
           "type": "object",
           "properties": {
