@@ -1,7 +1,7 @@
 ## 2.1.1 (December 3, 2026)
 
 SECURITY:
-* dockerfile: upgrade all Alpine base image packages to address ALPINE-CVE-2026-140044 (CVE-2026-140044) in `busybox`
+* Upgrade Alpine base image packages to address ALPINE-CVE-2026-140044 (CVE-2026-140044) in `busybox`
 * Pin `github.com/klauspost/compress` to v1.19.0 to address vulnerability [[CVE-2026-63209](https://osv.dev/vulnerability/CVE-2026-63209)] in the acceptance and control-plane submodules.
 Upgrade `golang.org/x/crypto` to v0.58.0 and `golang.org/x/net` to v0.62.0 in the `go-discover` build of the control-plane Dockerfile.
 Upgrade `github.com/go-jose/go-jose/v4` to v4.1.6 in the CLI submodule.
