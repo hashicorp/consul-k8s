@@ -1,0 +1,3 @@
+```release-note:security
+Upgrade Alpine base image packages to address ALPINE-CVE-2026-140044 (CVE-2026-140044) in `busybox`
+```
