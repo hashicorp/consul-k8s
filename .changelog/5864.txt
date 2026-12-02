@@ -1,0 +1,3 @@
+```release-note:bug
+helm: Fix the `component` label on the `gateway-cleanup-custom` ClusterRoleBinding, which was `gateway-cleanup` instead of `gateway-cleanup-custom`. Cleanup that selects objects by label removed the ClusterRole but left the ClusterRoleBinding behind.
+```

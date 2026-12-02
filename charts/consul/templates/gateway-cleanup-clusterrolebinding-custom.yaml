@@ -8,7 +8,7 @@ metadata:
     chart: {{ template "consul.chart" . }}
     heritage: {{ .Release.Service }}
     release: {{ .Release.Name }}
-    component: gateway-cleanup
+    component: gateway-cleanup-custom
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
