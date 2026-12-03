@@ -2757,19 +2757,11 @@ connectInject:
     # libraries, into `cniBinDir` on each node, and the CNI plugin uses it to apply traffic redirection rules.
     # Only needed on nodes without a usable nft, such as GKE nodes running Container-Optimized OS.
     # Leave false on other platforms (e.g. EKS, AKS, OpenShift) so that the plugin uses the node's nft.
-    # Installing the bundle needs more memory than the default `resources`, so raise the memory limit too.
     # Example on GKE:
     #
     # ```yaml
     # cniBinDir: "/home/kubernetes/bin"
     # installNftBundle: true
-    # resources:
-    #   requests:
-    #     memory: "150Mi"
-    #     cpu: "75m"
-    #   limits:
-    #     memory: "200Mi"
-    #     cpu: "100m"
     # ```
     # @type: boolean
     installNftBundle: false

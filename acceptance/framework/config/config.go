@@ -147,11 +147,6 @@ func (t *TestConfig) HelmValuesFromConfig() (map[string]string, error) {
 			setIfNotEmpty(helmValues, "connectInject.cni.cniBinDir", "/home/kubernetes/bin")
 			// GKE Container-Optimized OS nodes have no usable nft, so the CNI plugin needs the bundled nft.
 			setIfNotEmpty(helmValues, "connectInject.cni.installNftBundle", "true")
-			// Installing the nft bundle on top of copying the CNI binary pushes the installer above the
-			// default 100Mi memory limit, and an OOMKilled installer leaves pods starting without
-			// traffic redirection. Raise the limit as on Kind.
-			setIfNotEmpty(helmValues, "connectInject.cni.resources.limits.memory", "200Mi")
-			setIfNotEmpty(helmValues, "connectInject.cni.resources.requests.memory", "150Mi")
 		}
 		if t.EnableOpenshift {
 			setIfNotEmpty(helmValues, "connectInject.cni.multus", "true")

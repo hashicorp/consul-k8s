@@ -4,6 +4,7 @@
 package installcni
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -83,6 +84,31 @@ const (
 	// nftBundleLockTimeout bounds the wait for in-flight plugin invocations and other installers.
 	nftBundleLockTimeout = 30 * time.Second
 )
+
+// Backoff between retries of a failed nft bundle sync. Variables so that tests can shorten them.
+var (
+	nftBundleRetryInitialInterval = time.Second
+	nftBundleRetryMaxInterval     = time.Minute
+)
+
+// retryNftBundleSync retries syncNftBundle with exponential backoff until it succeeds or ctx is cancelled.
+func (c *Command) retryNftBundleSync(ctx context.Context, destDir string) {
+	interval := nftBundleRetryInitialInterval
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(interval):
+		}
+		err := c.syncNftBundle(destDir)
+		if err == nil {
+			c.logger.Info("Synced nft bundle after retrying", "destination", destDir)
+			return
+		}
+		interval = min(interval*2, nftBundleRetryMaxInterval)
+		c.logger.Error("Unable to sync nft bundle, retrying", "error", err, "retry_in", interval)
+	}
+}
 
 // syncNftBundle installs the nft bundle into destDir when -install-nft-bundle is set. Otherwise it removes
 // a bundle left by a previous installation, so that the plugin uses the node's nft as before.
