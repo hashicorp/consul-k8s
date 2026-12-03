@@ -1,3 +1,27 @@
+## 1.8.19 (November 30, 2026)
+
+SECURITY:
+
+* Pin `github.com/klauspost/compress` to v1.19.0 to address vulnerability [[CVE-2026-63209](https://osv.dev/vulnerability/CVE-2026-63209)] in the acceptance and control-plane submodules.
+Upgrade `gateway-api-0.7.1-custom` to v0.1.11 [[GH-5825](https://github.com/hashicorp/consul-k8s/issues/5825)]
+* Upgrade `golang.org/x/net` to v0.62.0 to address vulnerabilities [[GO-2026-6860](https://pkg.go.dev/vuln/GO-2026-6860)] (CVE-2026-78661) and [[GO-2026-6866](https://pkg.go.dev/vuln/GO-2026-6866)] (CVE-2026-97045) in the CLI, CNI, acceptance and control-plane submodules.
+Upgrade `golang.org/x/crypto` to v0.58.1-0.20261009181718-2f1f834330b2 to address vulnerability [[GO-2026-5932](https://pkg.go.dev/vuln/GO-2026-5932)] in the CLI, acceptance and control-plane submodules. The CLI also upgrades `helm.sh/helm/v3` to v3.21.4, which no longer depends on the unmaintained `golang.org/x/crypto/openpgp` package.
+Upgrade `github.com/go-jose/go-jose/v4` to v4.1.6 to address vulnerability [[GHSA-mgcc-cww5-fp2q](https://osv.dev/vulnerability/GHSA-mgcc-cww5-fp2q)] (CVE-2026-116587) in the acceptance and control-plane submodules. [[GH-5802](https://github.com/hashicorp/consul-k8s/issues/5802)]
+* build: pin `go.opentelemetry.io/otel` and `go.opentelemetry.io/otel/trace` to v1.47.0 in the bundled `discover` binary to address GHSA-q7gw-24fr-5p69, GO-2026-6974 and GO-2026-6975 [[GH-5856](https://github.com/hashicorp/consul-k8s/issues/5856)]
+* build: upgrade Go to 1.26.11 [[GH-5856](https://github.com/hashicorp/consul-k8s/issues/5856)]
+
+IMPROVEMENTS:
+
+* terminating-gateway: When consul-k8s manages the ACLs, the TerminatingGateway controller now reconciles each gateway every 5 minutes. This links linked-service policies again if a concurrent `server-acl-init` role update removed them. The controller no longer writes the terminating gateway role when its policy links did not change. [[GH-5844](https://github.com/hashicorp/consul-k8s/issues/5844)]
+
+BUG FIXES:
+
+* control-plane: Deregister service instances of pods in a terminal phase (e.g. evicted by the kubelet) from Consul so Envoy stops retaining their IPs and overflowing traffic to peer failover targets. [[GH-5745](https://github.com/hashicorp/consul-k8s/issues/5745)]
+* server-acl-init: Fix ACL Role not being updated on re-run. `updateOrCreateACLRole` was writing back the stale object read from Consul instead of the desired state, causing policy assignments to never be updated after the initial install. [[GH-5683](https://github.com/hashicorp/consul-k8s/issues/5683)]
+* server-acl-init: Fix a regression where each run of `server-acl-init` removed policy links and identities that other components or operators added to its ACL roles, such as the linked-service policy links on the terminating gateway role. `server-acl-init` now adds missing policy links and removes only obsolete links to policies that it owns. [[GH-5844](https://github.com/hashicorp/consul-k8s/issues/5844)]
+* terminating-gateway: Fix the TerminatingGateway controller writing the `terminating-gateway` config entry again on every reconcile with Consul Enterprise when a linked service has no namespace. [[GH-5844](https://github.com/hashicorp/consul-k8s/issues/5844)]
+* terminating-gateway: Fix the error `No such ACL policy with name ""` when the terminating gateway role has no link to the gateway policy. The controller now keeps the linked-service policy links up to date and reports the missing link on the `TerminatingGateway` resource with the reason `GatewayPolicyNotLinked`. The "role not found" error now names the gateway. [[GH-5845](https://github.com/hashicorp/consul-k8s/issues/5845)]
+
 ## 2.1.0 (October 23, 2026)
 
 > NOTE: Consul K8s 2.1.x is compatible with Consul 2.1.x and Consul Dataplane 2.1.x. Refer to our [compatibility matrix](https://developer.hashicorp.com/consul/docs/k8s/compatibility) for more info.
