@@ -5,6 +5,7 @@ package installcni
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -389,4 +390,194 @@ func TestCommand_SyncNftBundle(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, entries, "bundle, versions and lock file must be removed")
 	})
+}
+
+// chmodForTest changes the mode of path and restores a writable mode when the test ends, so that the temp
+// dir can be removed. Permission checks do not apply to root, so the test is skipped when run as root.
+func chmodForTest(t *testing.T, path string, mode os.FileMode) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("permission checks do not apply to root")
+	}
+	require.NoError(t, os.Chmod(path, mode))
+	t.Cleanup(func() { _ = os.Chmod(path, 0o755) })
+}
+
+func TestInstallNftBundle_Errors(t *testing.T) {
+	t.Run("temp dir cannot be created", func(t *testing.T) {
+		src, dest := t.TempDir(), t.TempDir()
+		writeTestNftBundle(t, src, "v1")
+		require.NoError(t, os.WriteFile(filepath.Join(dest, nftlock.FileName), nil, 0o644))
+		chmodForTest(t, dest, 0o555)
+
+		require.ErrorContains(t, installNftBundle(src, dest), "could not create temp dir")
+	})
+
+	t.Run("bundle cannot be copied", func(t *testing.T) {
+		src, dest := t.TempDir(), t.TempDir()
+		writeTestNftBundle(t, src, "v1")
+		// The copy of lib keeps the read-only mode, so its files cannot be created.
+		chmodForTest(t, filepath.Join(src, "lib"), 0o555)
+
+		require.ErrorIs(t, installNftBundle(src, dest), fs.ErrPermission)
+		require.Empty(t, bundleVersions(t, dest))
+		tmp, err := filepath.Glob(filepath.Join(dest, nftBundleTempPrefix+"*"))
+		require.NoError(t, err)
+		require.Empty(t, tmp, "temp dir must be removed")
+	})
+
+	t.Run("existing non-symlink cannot be removed", func(t *testing.T) {
+		src, dest := t.TempDir(), t.TempDir()
+		writeTestNftBundle(t, src, "v1")
+		link := filepath.Join(dest, consulNftName)
+		require.NoError(t, os.MkdirAll(link, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(link, "nft"), []byte("stale"), 0o755))
+		chmodForTest(t, link, 0o555)
+
+		require.ErrorContains(t, installNftBundle(src, dest), "could not remove")
+	})
+
+	t.Run("symlink cannot be created", func(t *testing.T) {
+		src, dest := t.TempDir(), t.TempDir()
+		writeTestNftBundle(t, src, "v1")
+		require.NoError(t, installNftBundle(src, dest))
+		require.NoError(t, os.Remove(filepath.Join(dest, consulNftName)))
+		chmodForTest(t, dest, 0o555)
+
+		require.ErrorContains(t, installNftBundle(src, dest), "could not create symlink")
+	})
+
+	t.Run("old version cannot be removed", func(t *testing.T) {
+		src, dest := t.TempDir(), t.TempDir()
+		writeTestNftBundle(t, src, "v1")
+		require.NoError(t, installNftBundle(src, dest))
+		oldest := bundleVersions(t, dest)
+		require.Len(t, oldest, 1)
+		writeTestNftBundle(t, src, "v2")
+		require.NoError(t, installNftBundle(src, dest))
+		chmodForTest(t, filepath.Join(dest, oldest[0], "lib"), 0o555)
+
+		writeTestNftBundle(t, src, "v3")
+		require.ErrorContains(t, installNftBundle(src, dest), "could not remove old nft bundle")
+	})
+
+	t.Run("version cannot be renamed into place", func(t *testing.T) {
+		src, dest := t.TempDir(), t.TempDir()
+		writeTestNftBundle(t, src, "v1")
+		hash, err := hashDir(src)
+		require.NoError(t, err)
+		// A dangling symlink looks like a missing version, but a directory cannot be renamed over it.
+		require.NoError(t, os.Symlink("missing", filepath.Join(dest, nftBundleVersionPrefix+hash)))
+
+		require.ErrorContains(t, installNftBundle(src, dest), "could not rename")
+	})
+
+	t.Run("version cannot be checked", func(t *testing.T) {
+		src, dest := t.TempDir(), t.TempDir()
+		writeTestNftBundle(t, src, "v1")
+		hash, err := hashDir(src)
+		require.NoError(t, err)
+		versionName := nftBundleVersionPrefix + hash
+		require.NoError(t, os.Symlink(versionName, filepath.Join(dest, versionName)))
+
+		require.ErrorIs(t, installNftBundle(src, dest), syscall.ELOOP)
+	})
+
+	t.Run("destination cannot be listed", func(t *testing.T) {
+		src, dest := t.TempDir(), t.TempDir()
+		writeTestNftBundle(t, src, "v1")
+		require.NoError(t, os.WriteFile(filepath.Join(dest, nftlock.FileName), nil, 0o644))
+		chmodForTest(t, dest, 0o333)
+
+		require.ErrorContains(t, installNftBundle(src, dest), "could not read")
+	})
+}
+
+func TestRemoveNftBundle_Errors(t *testing.T) {
+	t.Run("lock file cannot be opened", func(t *testing.T) {
+		dest := t.TempDir()
+		lockFile := filepath.Join(dest, nftlock.FileName)
+		require.NoError(t, os.WriteFile(lockFile, nil, 0o644))
+		chmodForTest(t, lockFile, 0o000)
+
+		require.ErrorContains(t, removeNftBundle(dest), "could not lock nft bundle")
+	})
+
+	t.Run("symlink cannot be removed", func(t *testing.T) {
+		src, dest := t.TempDir(), t.TempDir()
+		writeTestNftBundle(t, src, "v1")
+		require.NoError(t, installNftBundle(src, dest))
+		chmodForTest(t, dest, 0o555)
+
+		require.ErrorIs(t, removeNftBundle(dest), fs.ErrPermission)
+	})
+
+	t.Run("version cannot be removed", func(t *testing.T) {
+		src, dest := t.TempDir(), t.TempDir()
+		writeTestNftBundle(t, src, "v1")
+		require.NoError(t, installNftBundle(src, dest))
+		versions := bundleVersions(t, dest)
+		require.Len(t, versions, 1)
+		chmodForTest(t, filepath.Join(dest, versions[0], "lib"), 0o555)
+
+		require.ErrorIs(t, removeNftBundle(dest), fs.ErrPermission)
+	})
+
+	t.Run("destination cannot be listed", func(t *testing.T) {
+		src, dest := t.TempDir(), t.TempDir()
+		writeTestNftBundle(t, src, "v1")
+		require.NoError(t, installNftBundle(src, dest))
+		chmodForTest(t, dest, 0o333)
+
+		require.ErrorIs(t, removeNftBundle(dest), fs.ErrPermission)
+	})
+}
+
+func TestHashDir_Errors(t *testing.T) {
+	_, err := hashDir(filepath.Join(t.TempDir(), "missing"))
+	require.ErrorIs(t, err, fs.ErrNotExist)
+
+	src := t.TempDir()
+	writeTestNftBundle(t, src, "v1")
+	chmodForTest(t, filepath.Join(src, "nft"), 0o000)
+	_, err = hashDir(src)
+	require.ErrorIs(t, err, fs.ErrPermission)
+}
+
+func TestCopyDir_Errors(t *testing.T) {
+	t.Run("missing source", func(t *testing.T) {
+		require.ErrorIs(t, copyDir(filepath.Join(t.TempDir(), "missing"), t.TempDir()), fs.ErrNotExist)
+	})
+
+	t.Run("unsupported file type", func(t *testing.T) {
+		src := t.TempDir()
+		require.NoError(t, os.Symlink("nft", filepath.Join(src, "link")))
+		require.ErrorContains(t, copyDir(src, t.TempDir()), "unsupported file type")
+	})
+
+	t.Run("destination cannot be created", func(t *testing.T) {
+		src, dst := t.TempDir(), t.TempDir()
+		writeTestNftBundle(t, src, "v1")
+		chmodForTest(t, dst, 0o555)
+		require.ErrorIs(t, copyDir(src, filepath.Join(dst, "bundle")), fs.ErrPermission)
+	})
+
+	t.Run("source file cannot be read", func(t *testing.T) {
+		src := t.TempDir()
+		writeTestNftBundle(t, src, "v1")
+		chmodForTest(t, filepath.Join(src, "nft"), 0o000)
+		require.ErrorIs(t, copyDir(src, t.TempDir()), fs.ErrPermission)
+	})
+}
+
+func TestCopyRegularFile_ReadError(t *testing.T) {
+	// Reading a directory fails after it has been opened.
+	err := copyRegularFile(t.TempDir(), filepath.Join(t.TempDir(), "file"), 0o644)
+	require.ErrorContains(t, err, "could not copy")
+}
+
+func TestIsExistErr(t *testing.T) {
+	require.True(t, isExistErr(fs.ErrExist))
+	require.True(t, isExistErr(&os.LinkError{Op: "rename", Err: syscall.ENOTEMPTY}))
+	require.False(t, isExistErr(fs.ErrPermission))
 }

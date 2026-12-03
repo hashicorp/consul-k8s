@@ -4,6 +4,7 @@
 package installcni
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -13,7 +14,9 @@ import (
 	"time"
 
 	"github.com/hashicorp/consul-k8s/control-plane/cni/config"
+	"github.com/hashicorp/consul-k8s/control-plane/cni/nftlock"
 	"github.com/hashicorp/consul-k8s/control-plane/subcommand/common"
+	"github.com/hashicorp/go-hclog"
 	"github.com/hashicorp/serf/testutil/retry"
 	"github.com/mitchellh/cli"
 	"github.com/stretchr/testify/require"
@@ -527,4 +530,44 @@ func replaceFile(srcFile, destFile string) error {
 		return fmt.Errorf("error copying %s file to %s: %v", filename, destDir, err)
 	}
 	return nil
+}
+
+func TestRun_NftBundleSyncError(t *testing.T) {
+	binDir, netDir, sourceDir := t.TempDir(), t.TempDir(), t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(sourceDir, config.DefaultPluginType), []byte("bin"), 0o755))
+	bundle := filepath.Join(sourceDir, consulNftName)
+	writeTestNftBundle(t, bundle, "v1")
+	require.NoError(t, os.Symlink("nft", filepath.Join(bundle, "link")))
+
+	cmd := &Command{UI: cli.NewMockUi(), logger: hclog.NewNullLogger(), sigCh: make(chan os.Signal, 1)}
+	code := cmd.Run([]string{
+		"-cni-bin-dir", binDir,
+		"-cni-net-dir", netDir,
+		"-bin-source-dir", sourceDir,
+		"-install-nft-bundle",
+	})
+
+	// Run fails before the plugin is enabled.
+	require.Equal(t, 1, code)
+	entries, err := os.ReadDir(netDir)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+}
+
+func TestCleanup_NftBundleRemovalError(t *testing.T) {
+	binDir, netDir := t.TempDir(), t.TempDir()
+	lockFile := filepath.Join(binDir, nftlock.FileName)
+	require.NoError(t, os.WriteFile(lockFile, nil, 0o644))
+	chmodForTest(t, lockFile, 0o000)
+
+	var logs bytes.Buffer
+	cmd := &Command{logger: hclog.New(&hclog.LoggerOptions{Output: &logs})}
+	cmd.cleanup(&config.CNIConfig{
+		Type:       config.DefaultPluginType,
+		CNIBinDir:  binDir,
+		CNINetDir:  netDir,
+		Kubeconfig: config.DefaultKubeconfig,
+	}, "")
+
+	require.Contains(t, logs.String(), "Unable to remove nft bundle")
 }

@@ -300,12 +300,12 @@ func copyRegularFile(src, dst string, perm os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		return fmt.Errorf("could not copy %s to %s: %w", src, dst, err)
+	_, err = io.Copy(out, in)
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
 	}
-	if err := out.Close(); err != nil {
-		return err
+	if err != nil {
+		return fmt.Errorf("could not copy %s to %s: %w", src, dst, err)
 	}
 	return os.Chmod(dst, perm)
 }
