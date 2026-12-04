@@ -40,6 +40,14 @@ var _ Controller = (*TerminatingGatewayController)(nil)
 
 const terminatingGatewayByLinkedServiceName = "linkedServiceName"
 
+// terminatingGatewayACLResyncPeriod is how often the controller reconciles a
+// TerminatingGateway again when consul-k8s manages the ACLs. server-acl-init
+// also writes the terminating gateway role, and Consul has no compare-and-set
+// for roles. Thus, a role update by server-acl-init that is based on an earlier
+// read can remove a linked-service policy link that the controller added. The
+// resync links it again.
+const terminatingGatewayACLResyncPeriod = 5 * time.Minute
+
 const (
 	secretOwnerKey      = ".metadata.secretOwner"
 	secretTriggerPrefix = "__secret_rotation__"
@@ -189,7 +197,8 @@ func (r *TerminatingGatewayController) Reconcile(ctx context.Context, req ctrl.R
 		return ctrl.Result{}, err
 	}
 
-	if aclsEnabled && helmValues.Global.ACLs.ManageSystemACLs {
+	aclsManaged := aclsEnabled && helmValues.Global.ACLs.ManageSystemACLs
+	if aclsManaged {
 		if err := r.ensureTerminatingGatewayACLBootstrap(log, termGW, helmValues); err != nil {
 			log.Error(err, "error creating terminating gateway ACL role/policy/binding rule")
 			r.UpdateStatusFailedToSetACLs(ctx, termGW, err)
@@ -202,10 +211,14 @@ func (r *TerminatingGatewayController) Reconcile(ctx context.Context, req ctrl.R
 			return ctrl.Result{}, err
 		}
 
-		termGW.SetACLStatusCondition(corev1.ConditionTrue, "", "")
-		if err := r.UpdateStatus(ctx, termGW); err != nil {
-			log.Error(err, "error updating terminating gateway ACL status")
-			return ctrl.Result{}, err
+		// Write the status only when it changes. Each write triggers another
+		// reconcile, and SetACLStatusCondition sets a new transition time.
+		if !aclStatusConditionIsTrue(termGW) {
+			termGW.SetACLStatusCondition(corev1.ConditionTrue, "", "")
+			if err := r.UpdateStatus(ctx, termGW); err != nil {
+				log.Error(err, "error updating terminating gateway ACL status")
+				return ctrl.Result{}, err
+			}
 		}
 	}
 	ctx = context.WithValue(ctx, "isSecretChange", isSecretChange)
@@ -243,6 +256,12 @@ func (r *TerminatingGatewayController) Reconcile(ctx context.Context, req ctrl.R
 		if err := r.UpdateStatus(ctx, termGW); err != nil {
 			return ctrl.Result{}, err
 		}
+	}
+
+	// Secret-triggered requests must not run again periodically, because each
+	// run updates the last-rotation metadata of the config entry.
+	if aclsManaged && !isSecretChange && !result.Requeue && result.RequeueAfter == 0 {
+		result.RequeueAfter = terminatingGatewayACLResyncPeriod
 	}
 
 	return result, nil
@@ -479,11 +498,19 @@ func (r *TerminatingGatewayController) updateACls(log logr.Logger, termGW *consu
 		termGWPoliciesToKeep = append(termGWPoliciesToKeep, terminatingGatewayPolicy)
 	}
 
-	terminatingGatewayRole.Policies = termGWPoliciesToKeep
+	keptTermGWPolicies := mapset.NewSet[string]()
+	for _, policy := range termGWPoliciesToKeep {
+		keptTermGWPolicies.Add(policy.Name)
+	}
 
-	_, _, err = connMgrClient.ACL().RoleUpdate(terminatingGatewayRole, nil)
-	if err != nil {
-		return err
+	// Skip the write when the links do not change, so that a periodic resync
+	// does not write the role each time.
+	if !keptTermGWPolicies.Equal(existingTermGWPolicies) || len(termGWPoliciesToKeep) != len(terminatingGatewayRole.Policies) {
+		terminatingGatewayRole.Policies = termGWPoliciesToKeep
+		_, _, err = connMgrClient.ACL().RoleUpdate(terminatingGatewayRole, nil)
+		if err != nil {
+			return err
+		}
 	}
 
 	err = r.conditionallyDeletePolicies(log, connMgrClient, termGWPoliciesToRemove, gatewayName)
@@ -568,7 +595,7 @@ func (r *TerminatingGatewayController) conditionallyDeletePolicies(log logr.Logg
 		serviceName := serviceNameFromPolicy(policy.Name)
 
 		if err := r.Client.List(context.Background(), termGWList, client.MatchingFields{terminatingGatewayByLinkedServiceName: serviceName}); err != nil {
-			log.Error(err, "failed to lookup terminating gateway list for service", serviceName)
+			log.Error(err, "failed to lookup terminating gateway list for service", "service", serviceName)
 			mErr = errors.Join(mErr, fmt.Errorf("failed to lookup terminating gateway list for service %q: %w", serviceName, err))
 			continue
 		}
@@ -587,7 +614,7 @@ func (r *TerminatingGatewayController) conditionallyDeletePolicies(log logr.Logg
 
 		policy, _, err := consulClient.ACL().PolicyReadByName(policyName, nil)
 		if err != nil {
-			log.Error(err, "failed to lookup policy by name from consul", policyName)
+			log.Error(err, "failed to lookup policy by name from consul", "policy", policyName)
 			mErr = errors.Join(mErr, fmt.Errorf("error reading policy %q: %w", policyName, err))
 			continue
 		}
@@ -599,7 +626,7 @@ func (r *TerminatingGatewayController) conditionallyDeletePolicies(log logr.Logg
 
 		_, err = consulClient.ACL().PolicyDelete(policy.ID, nil)
 		if err != nil {
-			log.Error(err, "failed to delete policy from consul", policy.Name)
+			log.Error(err, "failed to delete policy from consul", "policy", policy.Name)
 			mErr = errors.Join(mErr, fmt.Errorf("error delete policy %q: %w", policy.Name, err))
 		}
 	}
@@ -1859,4 +1886,11 @@ func (r *TerminatingGatewayController) terminatingGatewayConsulNamespace(
 
 	// 5. Default.
 	return defaultIfEmpty(defaultsNS)
+}
+
+// aclStatusConditionIsTrue returns true if the ConsulACLsSynced condition of
+// termGW is True with no reason and no message.
+func aclStatusConditionIsTrue(termGW *consulv1alpha1.TerminatingGateway) bool {
+	cond := termGW.Status.GetCondition(consulv1alpha1.ConsulACLStatus)
+	return cond != nil && cond.Status == corev1.ConditionTrue && cond.Reason == "" && cond.Message == ""
 }
