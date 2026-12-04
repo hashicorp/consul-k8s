@@ -378,7 +378,7 @@ spec:
           - |
             SVC="${POD_NAME}-lb"
             for i in $(seq 1 60); do
-              ADDR=$(kubectl get svc "$SVC" -n "$NAMESPACE" \
+              ADDR=$("$(command -v kubectl || command -v oc)" get svc "$SVC" -n "$NAMESPACE" \
                 -o jsonpath='{.status.loadBalancer.ingress[0].hostname}{.status.loadBalancer.ingress[0].ip}')
               if [ -n "$ADDR" ]; then
                 echo "{\"advertise_addr\": \"$ADDR\"}" > /consul/extra-config/advertise-addr.json
