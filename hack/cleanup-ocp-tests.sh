@@ -136,7 +136,12 @@ if [[ -n "$namespace_json" ]]; then
 fi
 
 echo "Cleaning OCP acceptance resources in context '$context', namespace '$namespace'."
-releases=$("${helm[@]}" list --namespace "$namespace" --all --output json)
+# Helm 3 hides some release states unless --all is set; Helm 4 removed the flag and lists every state.
+helm_list_args=(list --namespace "$namespace" --output json)
+if "${helm[@]}" list --help 2>&1 | grep -Eq -e '--all([[:space:]]|$)'; then
+  helm_list_args+=(--all)
+fi
+releases=$("${helm[@]}" "${helm_list_args[@]}")
 unexpected=$(jq -r '.[] | select(.chart | test("^(consul(-helm)?|vault)-") | not) | .name' <<< "$releases")
 if [[ -n "$unexpected" ]]; then
   echo "Refusing to remove namespace containing non-test Helm releases: $unexpected" >&2
