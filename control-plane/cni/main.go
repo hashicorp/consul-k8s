@@ -6,10 +6,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/containernetworking/cni/pkg/skel"
@@ -234,17 +237,24 @@ func (c *Command) cmdAdd(args *skel.CmdArgs) error {
 	// Set the provider to a fake provider in testing. If install-cni installed the bundled consul-nft
 	// (-install-nft-bundle, e.g. on GKE), use a provider that prefers it. Otherwise leave the provider unset
 	// so that the default provider runs the node's nft.
+	usingBundle := false
 	if c.nftablesProvider != nil {
 		nftCfg.NftablesProvider = c.nftablesProvider
 	} else if dirs := bundledNftDirs(cfg.CNIBinDir); hasNftBundle(dirs) {
 		logger.Debug("using bundled nft", "dirs", dirs)
 		nftCfg.NftablesProvider = newNftProvider(logger, args.Netns, dirs...)
+		usingBundle = true
 	}
 
 	// Apply the nft rules.
 	err = nftables.Setup(nftCfg, dualStack)
 	if err != nil {
-		return fmt.Errorf("could not apply nftables rules: %v", err)
+		// Point Kubernetes users at the bundled nft when the node's own nft could not run at all.
+		// Nomad has no Helm values, so the hint does not apply there.
+		if !usingBundle && cniArgsNftCfg == "" && nodeNftUnusable(err) {
+			return fmt.Errorf("could not apply nftables rules: %w; %s", err, nftBundleHint)
+		}
+		return fmt.Errorf("could not apply nftables rules: %w", err)
 	}
 
 	if cniArgsNftCfg == "" {
@@ -421,4 +431,18 @@ func (c *Command) updateTransparentProxyStatusAnnotation(podName, namespace, sta
 	pod.Annotations[keyTransparentProxyStatus] = status
 	_, err = c.client.CoreV1().Pods(namespace).Update(context.Background(), pod, metav1.UpdateOptions{})
 	return err == nil
+}
+
+const nftBundleHint = "the node's own nft is missing or too old (for example on GKE Container-Optimized OS); " +
+	"set connectInject.cni.installNftBundle=true so consul-cni uses its bundled nft"
+
+// nodeNftUnusable reports whether the node's nft could not run at all, as opposed to running and
+// rejecting a rule.
+func nodeNftUnusable(err error) bool {
+	// No nft (or nsenter) on PATH, e.g. GKE <= 1.36. The sdk wraps exec.LookPath's error with %w.
+	if errors.Is(err, exec.ErrNotFound) {
+		return true
+	}
+	// nft < 0.8.4 can't read a script from stdin, e.g. GKE 1.37 (COS 133 ships nft 0.8).
+	return strings.Contains(err.Error(), `Could not open file "-"`)
 }

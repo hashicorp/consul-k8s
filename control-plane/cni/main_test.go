@@ -34,7 +34,8 @@ const (
 )
 
 type fakeNftablesProvider struct {
-	rules []string
+	rules    []string
+	applyErr error
 }
 
 func (f *fakeNftablesProvider) AddRule(name string, args ...string) {
@@ -46,7 +47,7 @@ func (f *fakeNftablesProvider) AddRule(name string, args ...string) {
 }
 
 func (f *fakeNftablesProvider) ApplyRules(command string) error {
-	return nil
+	return f.applyErr
 }
 
 func (f *fakeNftablesProvider) Rules() []string {
@@ -201,6 +202,68 @@ func Test_cmdAdd(t *testing.T) {
 			// Check to see that rules have been generated
 			if c.expectedErr == nil && c.expectedRules {
 				require.NotEmpty(t, c.cmd.nftablesProvider.Rules())
+			}
+		})
+	}
+}
+
+func Test_cmdAdd_NftBundleHint(t *testing.T) {
+	t.Parallel()
+
+	nftNotFound := fmt.Errorf("nft binary not found: %w", &exec.Error{Name: "nft", Err: exec.ErrNotFound})
+	nftTooOld := errors.New(`failed to apply nftables rules: exit status 1, output: Error: Could not open file "-"`)
+	nftRuleRejected := errors.New("failed to apply nftables rules: exit status 1, output: Error: syntax error")
+
+	cases := []struct {
+		name       string
+		applyErr   error
+		nomad      bool
+		expectHint bool
+	}{
+		{name: "node nft missing", applyErr: nftNotFound, expectHint: true},
+		{name: "node nft too old", applyErr: nftTooOld, expectHint: true},
+		{name: "nft rejected a rule", applyErr: nftRuleRejected, expectHint: false},
+		{name: "node nft missing on Nomad", applyErr: nftNotFound, nomad: true, expectHint: false},
+		{name: "node nft too old on Nomad", applyErr: nftTooOld, nomad: true, expectHint: false},
+	}
+	for _, c := range cases {
+		c := c
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			cmd := &Command{
+				client:           fake.NewSimpleClientset(),
+				nftablesProvider: &fakeNftablesProvider{applyErr: c.applyErr},
+			}
+
+			var err error
+			if c.nomad {
+				err = cmd.cmdAdd(&skel.CmdArgs{
+					ContainerID: "some-container-id",
+					IfName:      "eth0",
+					Args:        fmt.Sprintf("CONSUL_IPTABLES_CONFIG=%s", minimalNftCfgJSON(t)),
+					Path:        "/some/bin/path",
+					StdinData:   []byte(nomadStdinData),
+				})
+			} else {
+				podName := "pod-nft-hint"
+				pod := minimalPod(podName)
+				pod.Annotations[keyInjectStatus] = "true"
+				pod.Annotations[keyTransparentProxyStatus] = "enabled"
+				nftCfgJSON, jsonErr := json.Marshal(&nftables.Config{ProxyUserID: "123", ProxyInboundPort: 20000})
+				require.NoError(t, jsonErr)
+				pod.Annotations[annotationRedirectTraffic] = string(nftCfgJSON)
+				pod.Annotations[annotationDualStack] = "consul.hashicorp.com/dual-stack"
+				_, createErr := cmd.client.CoreV1().Pods(defaultNamespace).Create(context.Background(), pod, metav1.CreateOptions{})
+				require.NoError(t, createErr)
+				err = cmd.cmdAdd(minimalSkelArgs(podName, defaultNamespace, goodStdinData))
+			}
+
+			require.Error(t, err)
+			require.ErrorIs(t, err, c.applyErr)
+			if c.expectHint {
+				require.Contains(t, err.Error(), nftBundleHint)
+			} else {
+				require.NotContains(t, err.Error(), "installNftBundle")
 			}
 		})
 	}
