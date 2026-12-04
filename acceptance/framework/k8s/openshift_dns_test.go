@@ -42,3 +42,32 @@ func TestRestoredOpenShiftDNSServers(t *testing.T) {
 		})
 	}
 }
+
+func TestUpdatedOpenShiftDNSServers(t *testing.T) {
+	const testServer = `{"name":"consul-acceptance","zones":["consul"],"forwardPlugin":{"upstreams":["10.0.0.1"]}}`
+	const unrelatedServer = `{"name":"unrelated","zones":["example.com"],"forwardPlugin":{"upstreams":["10.0.0.2"]},"unknown":"preserved"}`
+	const updatedServer = `{"name":"consul-acceptance","zones":["consul"],"forwardPlugin":{"policy":"Sequential","upstreams":["10.0.0.5:8053"]}}`
+	for _, tc := range []struct {
+		name     string
+		current  string
+		previous string
+		want     string
+		wantErr  bool
+	}{
+		{name: "update upstream", current: "[" + testServer + "]", previous: "10.0.0.1", want: "[" + updatedServer + "]"},
+		{name: "preserve unrelated servers", current: "[" + unrelatedServer + "," + testServer + "]", previous: "10.0.0.1", want: "[" + unrelatedServer + "," + updatedServer + "]"},
+		{name: "forwarder changed", current: "[" + testServer + "]", previous: "10.0.0.9", wantErr: true},
+		{name: "forwarder missing", current: "[" + unrelatedServer + "]", previous: "10.0.0.1", wantErr: true},
+		{name: "invalid JSON", current: "{", previous: "10.0.0.1", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := updatedOpenShiftDNSServers(json.RawMessage(tc.current), tc.previous, "10.0.0.5:8053")
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.JSONEq(t, tc.want, string(result))
+		})
+	}
+}

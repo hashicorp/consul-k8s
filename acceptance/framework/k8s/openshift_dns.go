@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,6 +32,32 @@ type openShiftDNSState struct {
 	} `json:"spec"`
 }
 
+type openShiftDNSOwner struct {
+	originalServers json.RawMessage
+	upstream        string
+	backupPath      string
+	backup          openShiftDNSBackup
+}
+
+type openShiftDNSBackup struct {
+	Context   string          `json:"context"`
+	Namespace string          `json:"namespace"`
+	Servers   json.RawMessage `json:"servers"`
+	Upstream  string          `json:"upstream"`
+}
+
+// openShiftDNSOwners tracks the clusters whose DNS forwarder was installed by a
+// running test in this process, keyed by Kubernetes context. A later call for the
+// same context reconfigures that forwarder instead of treating it as a conflict.
+var (
+	openShiftDNSOwnersMu sync.Mutex
+	openShiftDNSOwners   = map[string]*openShiftDNSOwner{}
+)
+
+// ConfigureOpenShiftDNS forwards the consul zone to upstream. The first call for a
+// cluster saves the original DNS servers and restores them on cleanup. Later calls
+// for the same cluster, such as a test flipping between the DNS proxy and the DNS
+// service, only update the upstream of the forwarder installed by the first call.
 func ConfigureOpenShiftDNS(t *testing.T, ctx environment.TestContext, cfg *config.TestConfig, upstream string) {
 	t.Helper()
 	options := ctx.KubectlOptions(t)
@@ -44,7 +71,42 @@ func ConfigureOpenShiftDNS(t *testing.T, ctx environment.TestContext, cfg *confi
 		}
 		return state
 	}
+	patchServers := func(servers json.RawMessage, resourceVersion string) {
+		patch, err := json.Marshal(map[string]interface{}{
+			"metadata": map[string]string{"resourceVersion": resourceVersion},
+			"spec":     map[string]interface{}{"servers": servers},
+		})
+		require.NoError(t, err)
+		output, err := RunKubectlAndGetOutputE(t, options, "patch", "dns.operator.openshift.io", "default", "--type=merge", "--patch", string(patch))
+		require.NoError(t, err, output)
+	}
+	waitForCorefile := func(upstream string) {
+		retry.RunWith(&retry.Timer{Timeout: 5 * time.Minute, Wait: 5 * time.Second}, t, func(r *retry.R) {
+			configMap, err := ctx.KubernetesClient(r).CoreV1().ConfigMaps("openshift-dns").Get(context.Background(), "dns-default", metav1.GetOptions{})
+			require.NoError(r, err)
+			require.Contains(r, configMap.Data["Corefile"], upstream)
+		})
+	}
 	state := readState()
+	kubeContext := environment.KubernetesContextFromOptions(t, options)
+
+	openShiftDNSOwnersMu.Lock()
+	owner, reconfigure := openShiftDNSOwners[kubeContext]
+	openShiftDNSOwnersMu.Unlock()
+	if reconfigure {
+		// Verify the forwarder is still the one this process installed before changing it.
+		updated, err := updatedOpenShiftDNSServers(state.Spec.Servers, owner.upstream, upstream)
+		require.NoError(t, err)
+		patchServers(updated, state.Metadata.ResourceVersion)
+		owner.upstream = upstream
+		owner.backup.Upstream = upstream
+		backupJSON, err := json.Marshal(owner.backup)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(owner.backupPath, backupJSON, 0600))
+		waitForCorefile(upstream)
+		return
+	}
+
 	originalServers := state.Spec.Servers
 	var servers []json.RawMessage
 	require.NoError(t, json.Unmarshal(originalServers, &servers))
@@ -57,13 +119,8 @@ func ConfigureOpenShiftDNS(t *testing.T, ctx environment.TestContext, cfg *confi
 		require.False(t, slices.Contains(existing.Zones, "consul"), "existing Consul DNS forwarding conflicts with the acceptance test")
 		require.NotEqual(t, openShiftDNSServerName, existing.Name, "the acceptance DNS forwarder already exists")
 	}
-	backup := struct {
-		Context   string          `json:"context"`
-		Namespace string          `json:"namespace"`
-		Servers   json.RawMessage `json:"servers"`
-		Upstream  string          `json:"upstream"`
-	}{
-		Context:   environment.KubernetesContextFromOptions(t, options),
+	backup := openShiftDNSBackup{
+		Context:   kubeContext,
 		Namespace: options.Namespace,
 		Servers:   originalServers,
 		Upstream:  upstream,
@@ -78,22 +135,21 @@ func ConfigureOpenShiftDNS(t *testing.T, ctx environment.TestContext, cfg *confi
 	require.NoError(t, err)
 	require.NoError(t, backupFile.Close())
 
-	patchServers := func(servers json.RawMessage, resourceVersion string) {
-		patch, err := json.Marshal(map[string]interface{}{
-			"metadata": map[string]string{"resourceVersion": resourceVersion},
-			"spec":     map[string]interface{}{"servers": servers},
-		})
-		require.NoError(t, err)
-		output, err := RunKubectlAndGetOutputE(t, options, "patch", "dns.operator.openshift.io", "default", "--type=merge", "--patch", string(patch))
-		require.NoError(t, err, output)
-	}
+	owner = &openShiftDNSOwner{originalServers: originalServers, upstream: upstream, backupPath: backupPath, backup: backup}
+	openShiftDNSOwnersMu.Lock()
+	openShiftDNSOwners[kubeContext] = owner
+	openShiftDNSOwnersMu.Unlock()
+
 	// Shared cluster DNS must be restored even when failed workloads are retained.
 	t.Cleanup(func() {
 		current := readState()
-		restored, err := restoredOpenShiftDNSServers(current.Spec.Servers, originalServers, upstream)
+		restored, err := restoredOpenShiftDNSServers(current.Spec.Servers, originalServers, owner.upstream)
 		require.NoError(t, err)
 		patchServers(restored, current.Metadata.ResourceVersion)
 		require.NoError(t, os.Remove(backupPath))
+		openShiftDNSOwnersMu.Lock()
+		delete(openShiftDNSOwners, kubeContext)
+		openShiftDNSOwnersMu.Unlock()
 	})
 	server, err := json.Marshal(map[string]interface{}{
 		"name":  openShiftDNSServerName,
@@ -108,11 +164,7 @@ func ConfigureOpenShiftDNS(t *testing.T, ctx environment.TestContext, cfg *confi
 	serversJSON, err := json.Marshal(servers)
 	require.NoError(t, err)
 	patchServers(serversJSON, state.Metadata.ResourceVersion)
-	retry.RunWith(&retry.Timer{Timeout: 5 * time.Minute, Wait: 5 * time.Second}, t, func(r *retry.R) {
-		configMap, err := ctx.KubernetesClient(r).CoreV1().ConfigMaps("openshift-dns").Get(context.Background(), "dns-default", metav1.GetOptions{})
-		require.NoError(r, err)
-		require.Contains(r, configMap.Data["Corefile"], upstream)
-	})
+	waitForCorefile(upstream)
 }
 
 func restoredOpenShiftDNSServers(current, original json.RawMessage, upstream string) (json.RawMessage, error) {
@@ -143,4 +195,48 @@ func restoredOpenShiftDNSServers(current, original json.RawMessage, upstream str
 		return json.RawMessage("null"), nil
 	}
 	return json.Marshal(result)
+}
+
+// updatedOpenShiftDNSServers points the acceptance forwarder at newUpstream. It fails
+// unless the forwarder exists with previousUpstream, so another update is never overwritten.
+func updatedOpenShiftDNSServers(current json.RawMessage, previousUpstream, newUpstream string) (json.RawMessage, error) {
+	var servers []json.RawMessage
+	if err := json.Unmarshal(current, &servers); err != nil {
+		return nil, err
+	}
+	found := false
+	for i, server := range servers {
+		var entry struct {
+			Name          string `json:"name"`
+			ForwardPlugin struct {
+				Upstreams []string `json:"upstreams"`
+			} `json:"forwardPlugin"`
+		}
+		if err := json.Unmarshal(server, &entry); err != nil {
+			return nil, err
+		}
+		if entry.Name != openShiftDNSServerName {
+			continue
+		}
+		if !slices.Equal(entry.ForwardPlugin.Upstreams, []string{previousUpstream}) {
+			return nil, fmt.Errorf("the acceptance DNS forwarder changed; refusing to overwrite another update")
+		}
+		updated, err := json.Marshal(map[string]interface{}{
+			"name":  openShiftDNSServerName,
+			"zones": []string{"consul"},
+			"forwardPlugin": map[string]interface{}{
+				"policy":    "Sequential",
+				"upstreams": []string{newUpstream},
+			},
+		})
+		if err != nil {
+			return nil, err
+		}
+		servers[i] = updated
+		found = true
+	}
+	if !found {
+		return nil, fmt.Errorf("the acceptance DNS forwarder is missing; refusing to reconfigure it")
+	}
+	return json.Marshal(servers)
 }
