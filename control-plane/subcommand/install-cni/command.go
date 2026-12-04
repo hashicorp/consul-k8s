@@ -619,7 +619,8 @@ func (c *Command) copyCNIBinary(sourceBinPath, destBinDir, destBinName, installa
 
 func copyFileWithName(srcFile, destDir, destFileName string) error {
 	// if destFile is not passed we use the srcFile basepath
-	if _, err := os.Stat(srcFile); os.IsNotExist(err) {
+	srcInfo, err := os.Stat(srcFile)
+	if err != nil {
 		return err
 	}
 	if destFileName == "" {
@@ -644,13 +645,20 @@ func copyFileWithName(srcFile, destDir, destFileName string) error {
 	// Stream the file instead of reading it into memory, so that copying a large binary does not push the
 	// installer over its memory limit. Write it to a temp file and rename it into place, so that the plugin
 	// never runs a partially written binary.
-	tmp, err := os.CreateTemp(destDir, "."+destFileName+"-tmp-")
+	tmpPrefix := "." + destFileName + "-tmp-"
+	// Remove temp files left behind by an installer that was killed mid-copy. Only the starting installer
+	// copies the binary, so none of these are in use.
+	stale, _ := filepath.Glob(filepath.Join(destDir, tmpPrefix+"*"))
+	for _, f := range stale {
+		_ = os.Remove(f)
+	}
+	tmp, err := os.CreateTemp(destDir, tmpPrefix)
 	if err != nil {
 		return fmt.Errorf("error copying %s binary to %s: %w", destFileName, destDir, err)
 	}
 	tmpPath := tmp.Name()
 	_ = tmp.Close()
-	if err := copyRegularFile(srcFile, tmpPath, info.Mode().Perm()); err != nil {
+	if err := copyRegularFile(srcFile, tmpPath, srcInfo.Mode().Perm()); err != nil {
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("error copying %s binary to %s: %w", destFileName, destDir, err)
 	}

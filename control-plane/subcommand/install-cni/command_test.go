@@ -649,12 +649,22 @@ func TestCopyFileWithName(t *testing.T) {
 	srcDir, destDir := t.TempDir(), t.TempDir()
 	src := filepath.Join(srcDir, "src")
 	require.NoError(t, os.WriteFile(src, []byte("new"), 0o644))
+	require.NoError(t, os.Chmod(src, 0o750))
+	require.NoError(t, os.Chmod(destDir, 0o777))
 	require.NoError(t, os.WriteFile(filepath.Join(destDir, "dest"), []byte("old content"), 0o644))
+	// A temp file left behind by an installer that was killed mid-copy.
+	require.NoError(t, os.WriteFile(filepath.Join(destDir, ".dest-tmp-123"), []byte("partial"), 0o600))
 
 	require.NoError(t, copyFileWithName(src, destDir, "dest"))
 	content, err := os.ReadFile(filepath.Join(destDir, "dest"))
 	require.NoError(t, err)
 	require.Equal(t, "new", string(content))
+	// The copy takes the source binary's mode, not the directory's.
+	info, err := os.Stat(filepath.Join(destDir, "dest"))
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o750), info.Mode().Perm())
+	_, err = os.Stat(filepath.Join(destDir, ".dest-tmp-123"))
+	require.ErrorIs(t, err, fs.ErrNotExist)
 
 	// A failed copy leaves the destination untouched and no temp file behind.
 	chmodForTest(t, src, 0o000)

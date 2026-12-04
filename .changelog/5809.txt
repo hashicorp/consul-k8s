@@ -3,5 +3,5 @@ cni: Fix transparent proxy traffic redirection failing on GKE Container-Optimize
 ```
 
 ```release-note:improvement
-cni: The CNI installer streams the `consul-cni` binary to the node instead of reading it into memory, and replaces it atomically. When the installer container restarts within the same pod, it no longer waits 100 seconds for an older installer pod to remove `consul-cni`.
+cni: The CNI installer streams the `consul-cni` binary to the node instead of reading it into memory, and replaces it atomically with the source binary's permissions. Temp copies left by an installer that was killed mid-copy are removed. When the installer container restarts within the same pod, it no longer waits 100 seconds for an older installer pod to remove `consul-cni`.
 ```
