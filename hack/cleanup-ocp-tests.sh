@@ -100,27 +100,31 @@ mutate() {
 }
 
 "${kubectl[@]}" get clusterversion version -o jsonpath='{.status.desired.version}{"\n"}'
-if [[ -n "$debug_directory" && -f "$debug_directory/ocp-dns-backup.json" ]]; then
-  backup="$debug_directory/ocp-dns-backup.json"
-  if ! jq -e --arg context "$context" --arg ns "$namespace" \
-    '.context == $context and .namespace == $ns and has("servers") and (.upstream | type == "string")' "$backup" > /dev/null; then
-    echo "DNS backup does not match the requested context and namespace: $backup" >&2
-    exit 1
-  fi
-  current_dns=$("${kubectl[@]}" get dns.operator.openshift.io default -o json)
-  upstream=$(jq -r '.upstream' "$backup")
-  original_servers=$(jq -c '.servers' "$backup")
-  patch=$(jq -ce --arg upstream "$upstream" --argjson original "$original_servers" '
-    (.spec.servers // []) as $servers |
-    if any($servers[]; .name == "consul-acceptance" and .forwardPlugin.upstreams != [$upstream]) then
-      error("the acceptance DNS forwarder changed; refusing to overwrite another update")
-    else
-      ($servers | map(select(.name != "consul-acceptance"))) as $restored |
-      {metadata: {resourceVersion: .metadata.resourceVersion},
-       spec: {servers: (if ($restored | length) == 0 and $original == null then null else $restored end)}}
-    end' <<< "$current_dns")
-  mutate "${kubectl[@]}" patch dns.operator.openshift.io default --type=merge --patch "$patch"
-  if ! "$dry_run"; then rm "$backup"; fi
+if [[ -n "$debug_directory" ]]; then
+  # Each test cluster context and namespace writes its own backup; restore only the matching one.
+  shopt -s nullglob
+  for backup in "$debug_directory"/ocp-dns-backup*.json; do
+    if ! jq -e --arg context "$context" --arg ns "$namespace" \
+      '.context == $context and .namespace == $ns and has("servers") and (.upstream | type == "string")' "$backup" > /dev/null; then
+      echo "Skipping DNS backup for a different context or namespace: $backup" >&2
+      continue
+    fi
+    current_dns=$("${kubectl[@]}" get dns.operator.openshift.io default -o json)
+    upstream=$(jq -r '.upstream' "$backup")
+    original_servers=$(jq -c '.servers' "$backup")
+    patch=$(jq -ce --arg upstream "$upstream" --argjson original "$original_servers" '
+      (.spec.servers // []) as $servers |
+      if any($servers[]; .name == "consul-acceptance" and .forwardPlugin.upstreams != [$upstream]) then
+        error("the acceptance DNS forwarder changed; refusing to overwrite another update")
+      else
+        ($servers | map(select(.name != "consul-acceptance"))) as $restored |
+        {metadata: {resourceVersion: .metadata.resourceVersion},
+         spec: {servers: (if ($restored | length) == 0 and $original == null then null else $restored end)}}
+      end' <<< "$current_dns")
+    mutate "${kubectl[@]}" patch dns.operator.openshift.io default --type=merge --patch "$patch"
+    if ! "$dry_run"; then rm "$backup"; fi
+  done
+  shopt -u nullglob
 fi
 namespace_json=$("${kubectl[@]}" get namespace "$namespace" --ignore-not-found -o json)
 if [[ -n "$namespace_json" ]]; then

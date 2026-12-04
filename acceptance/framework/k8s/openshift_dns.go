@@ -5,6 +5,7 @@ package k8s
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -128,7 +129,9 @@ func ConfigureOpenShiftDNS(t *testing.T, ctx environment.TestContext, cfg *confi
 	backupJSON, err := json.Marshal(backup)
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(cfg.DebugDirectory, 0755))
-	backupPath := filepath.Join(cfg.DebugDirectory, "ocp-dns-backup.json")
+	// One backup per context and namespace so multi-cluster tests do not collide.
+	backupKey := sha256.Sum256([]byte(kubeContext + "/" + options.Namespace))
+	backupPath := filepath.Join(cfg.DebugDirectory, fmt.Sprintf("ocp-dns-backup-%x.json", backupKey[:8]))
 	backupFile, err := os.OpenFile(backupPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	require.NoError(t, err, "restore the previous OpenShift DNS backup with cleanup-ocp-tests.sh before testing")
 	_, err = backupFile.Write(backupJSON)

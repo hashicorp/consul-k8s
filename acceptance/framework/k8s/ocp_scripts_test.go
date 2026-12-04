@@ -59,8 +59,11 @@ func TestOCPCleanupScript(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(directory, "kubectl"), []byte(ocpCleanupKubectlStub), 0700))
 			require.NoError(t, os.WriteFile(filepath.Join(directory, "helm"), []byte(ocpCleanupHelmStub), 0700))
 			args := append([]string{}, tc.args...)
-			backupPath := filepath.Join(directory, "ocp-dns-backup.json")
+			backupPath := filepath.Join(directory, "ocp-dns-backup-1234.json")
+			otherBackupPath := filepath.Join(directory, "ocp-dns-backup-5678.json")
 			if tc.dnsBackup {
+				// A backup for another cluster must be left alone.
+				require.NoError(t, os.WriteFile(otherBackupPath, []byte(`{"context":"other-cluster","namespace":"consul","servers":null,"upstream":"10.0.0.7"}`), 0600))
 				require.NoError(t, os.WriteFile(backupPath, []byte(`{"context":"test-cluster","namespace":"consul","servers":null,"upstream":"10.0.0.1"}`), 0600))
 				args = append(args, "--debug-directory", directory)
 			}
@@ -80,6 +83,8 @@ func TestOCPCleanupScript(t *testing.T) {
 			require.NoError(t, readErr)
 			if tc.dnsBackup {
 				_, backupErr := os.Stat(backupPath)
+				_, otherErr := os.Stat(otherBackupPath)
+				require.NoError(t, otherErr, "backups for other contexts must be retained")
 				if tc.wantError == "" {
 					require.ErrorIs(t, backupErr, os.ErrNotExist)
 					require.Contains(t, string(commands), `"resourceVersion":"7"`)
