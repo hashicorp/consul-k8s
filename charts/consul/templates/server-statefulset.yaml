@@ -361,9 +361,11 @@ spec:
         {{- include "consul.restrictedSecurityContext" . | nindent 8 }}
       {{- if (and .Values.server.exposeServicePerReplica.enabled .Values.server.exposeServicePerReplica.advertise) }}
       - name: lb-advertise-addr-init
-        image: {{ default "bitnami/kubectl:latest" .Values.global.imageApplyManifests }}
+        image: {{ default (ternary "registry.redhat.io/openshift4/ose-cli" "bitnami/kubectl:latest" .Values.global.openshift.enabled) .Values.global.imageApplyManifests }}
         {{ template "consul.imagePullPolicy" . }}
         env:
+        - name: SERVICE_BASE_NAME
+          value: {{ include "consul.server.exposeServicePerReplica.serviceBaseName" . | quote }}
         - name: POD_NAME
           valueFrom:
             fieldRef:
@@ -372,21 +374,52 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: metadata.namespace
+        - name: POD_IP
+          valueFrom:
+            fieldRef:
+              fieldPath: status.podIP
         command:
           - "/bin/sh"
           - "-ec"
           - |
-            SVC="${POD_NAME}-lb"
+            # Each server advertises its own per-replica LoadBalancer
+            # Service's external address. Derive the Service name from the
+            # shared (length-bounded) base name plus this pod's StatefulSet
+            # ordinal, so truncation cannot desynchronize the lookup.
+            SVC="${SERVICE_BASE_NAME}-server-${POD_NAME##*-}-lb"
+            TOOL="$(command -v kubectl || command -v oc || true)"
             for i in $(seq 1 60); do
-              ADDR=$("$(command -v kubectl || command -v oc)" get svc "$SVC" -n "$NAMESPACE" \
-                -o jsonpath='{.status.loadBalancer.ingress[0].hostname}{.status.loadBalancer.ingress[0].ip}')
+              # advertise_addr must be an IP address, so prefer the LoadBalancer
+              # ingress IP and resolve a hostname-only ingress to an IP first.
+              ADDR=$($TOOL get svc "$SVC" -n "$NAMESPACE" \
+                -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+              if [ -z "$ADDR" ]; then
+                LB_HOST=$($TOOL get svc "$SVC" -n "$NAMESPACE" \
+                  -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+                if [ -n "$LB_HOST" ]; then
+                  ADDR=$(getent hosts "$LB_HOST" 2>/dev/null | awk '{print $1; exit}')
+                  if [ -z "$ADDR" ]; then
+                    ADDR=$(nslookup "$LB_HOST" 2>/dev/null | awk '/^Address/ {print $NF}' | tail -n1)
+                  fi
+                fi
+              fi
               if [ -n "$ADDR" ]; then
-                echo "{\"advertise_addr\": \"$ADDR\"}" > /consul/extra-config/advertise-addr.json
+                {{- if .Values.server.exposeServicePerReplica.advertiseWan }}
+                # The per-replica Services also expose the WAN gossip port, so
+                # the LoadBalancer address is advertised for WAN gossip too.
+                echo "{\"advertise_addr\": \"$ADDR\", \"advertise_addr_wan\": \"$ADDR\"}" > /consul/extra-config/advertise-addr.json
+                {{- else }}
+                # advertise_addr would also become the WAN advertise address,
+                # but the per-replica Services do not expose the WAN gossip
+                # port (8302). Keep WAN gossip on the pod IP, which the other
+                # servers can always reach inside the cluster.
+                echo "{\"advertise_addr\": \"$ADDR\", \"advertise_addr_wan\": \"$POD_IP\"}" > /consul/extra-config/advertise-addr.json
+                {{- end }}
                 exit 0
               fi
               sleep 2
             done
-            echo "timed out waiting for LoadBalancer address for $SVC" >&2
+            echo "timed out waiting for a resolvable LoadBalancer address for $SVC" >&2
             exit 1
         volumeMounts:
           - name: extra-config

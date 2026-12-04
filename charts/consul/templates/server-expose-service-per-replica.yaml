@@ -1,6 +1,39 @@
 {{- $serverEnabled := (or (and (ne (.Values.server.enabled | toString) "-") .Values.server.enabled) (and (eq (.Values.server.enabled | toString) "-") .Values.global.enabled)) -}}
 {{- if (and $serverEnabled .Values.server.exposeServicePerReplica.enabled) }}
 {{- $root := . }}
+{{- $serfLanPort := .Values.server.ports.serflan.port }}
+{{- /* When advertising WAN gossip through the LoadBalancer, the WAN gossip
+port (serf_wan, 8302 — not configurable in this chart) must also be exposed so
+the advertised WAN address is reachable. Skip if the user's port list already
+defines serf-wan entries. */}}
+{{- $ports := .Values.server.exposeServicePerReplica.ports }}
+{{- if and .Values.server.exposeServicePerReplica.advertise .Values.server.exposeServicePerReplica.advertiseWan }}
+{{- $hasWanTcp := false }}
+{{- $hasWanUdp := false }}
+{{- range $ports }}
+{{- if . }}
+{{- if eq .name "serf-wan-tcp" }}{{- $hasWanTcp = true }}{{- end }}
+{{- if eq .name "serf-wan-udp" }}{{- $hasWanUdp = true }}{{- end }}
+{{- end }}
+{{- end }}
+{{- if not $hasWanTcp }}{{- $ports = append $ports (dict "name" "serf-wan-tcp" "port" 8302 "targetPort" 8302 "protocol" "TCP") }}{{- end }}
+{{- if not $hasWanUdp }}{{- $ports = append $ports (dict "name" "serf-wan-udp" "port" 8302 "targetPort" 8302 "protocol" "UDP") }}{{- end }}
+{{- end }}
+{{- /* The default port list mixes TCP and UDP on one LoadBalancer Service.
+Mixed protocols on LoadBalancer Services are only allowed on Kubernetes 1.24+
+(or with the MixedProtocolLBService feature gate enabled on 1.22/1.23). Fail
+with an actionable error rather than rendering a Service the API server will
+reject at apply time. */}}
+{{- $protocols := list }}
+{{- range $ports }}
+{{- if . }}
+{{- $protocols = append $protocols (.protocol | default "TCP") }}
+{{- end }}
+{{- end }}
+{{- if and (not (semverCompare ">= 1.24-0" .Capabilities.KubeVersion.Version))
+           (gt (len (uniq $protocols)) 1) }}
+{{- fail (printf "server.exposeServicePerReplica: the port list mixes TCP and UDP on one LoadBalancer Service, which requires the MixedProtocolLBService feature gate on Kubernetes < 1.24 (detected %s). Enable the feature gate on kube-apiserver, upgrade Kubernetes, or override server.exposeServicePerReplica.ports with a single-protocol list." .Capabilities.KubeVersion.Version) }}
+{{- end }}
 {{- range $i := until (.Values.server.replicas | int) }}
 ---
 # Service with an external IP to reach this specific Consul server replica.
@@ -8,7 +41,7 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ template "consul.fullname" $root }}-server-{{ $i }}-lb
+  name: {{ include "consul.server.exposeServicePerReplica.serviceBaseName" $root }}-server-{{ $i }}-lb
   namespace: {{ $root.Release.Namespace }}
   labels:
     app: {{ template "consul.name" $root }}
@@ -24,10 +57,10 @@ spec:
   type: LoadBalancer
   publishNotReadyAddresses: true
   ports:
-    {{- range $root.Values.server.exposeServicePerReplica.ports }}
+    {{- range $ports }}
     - name: {{ .name }}
-      port: {{ .port }}
-      targetPort: {{ default .port .targetPort }}
+      port: {{ default $serfLanPort .port }}
+      targetPort: {{ default (default $serfLanPort .port) .targetPort }}
       {{- if .protocol }}
       protocol: {{ .protocol }}
       {{- end }}
