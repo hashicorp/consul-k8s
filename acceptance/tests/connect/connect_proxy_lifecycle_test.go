@@ -190,8 +190,11 @@ func TestConnectInject_ProxyLifecycleShutdown(t *testing.T) {
 					logger.Logf(t, "checking connectivity to static-server from terminating pod %s", clientPodName)
 					output, err := k8s.RunKubectlAndGetOutputE(t, ctx.KubectlOptions(t), args...)
 					if err != nil {
-						// OpenShift can remove the pod before the grace period deadline.
-						if (cfg.EnableOpenshift || cfg.UseOpenshift) && strings.Contains(output, "not found") {
+						// OpenShift can finish removing the pod while a probe is in flight, but
+						// only accept NotFound once the grace period has elapsed. Disappearing
+						// earlier means the proxy terminated too early and must fail the test.
+						if (cfg.EnableOpenshift || cfg.UseOpenshift) && strings.Contains(output, "not found") &&
+							!time.Now().Before(graceDeadline) {
 							break
 						}
 						require.NoError(t, err)
