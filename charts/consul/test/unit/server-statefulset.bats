@@ -3309,7 +3309,7 @@ MIICFjCCAZsCCQCdwLtdjbzlYzAKBggqhkjOPQQDAjB0MQswCQYDVQQGEwJDQTEL' \
       -s templates/server-statefulset.yaml \
       . | tee /dev/stderr |
       yq -r '.spec.template.spec.terminationGracePeriodSeconds' | tee /dev/stderr)
-  [ "${actually}" = "30" ]
+  [ "${actual}" = "30" ]
 }
 
 @test "server/StatefulSet: terminationGracePeriodSeconds can be set" {
