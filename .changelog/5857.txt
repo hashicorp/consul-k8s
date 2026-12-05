@@ -1,0 +1,3 @@
+```release-note:improvement
+helm: add `server.preStopHook` (empty by default) to configure a `preStop` lifecycle hook on the server container, and add `server.terminationGracePeriods` (default `30`, same as the previously set hardcoded value).
+```

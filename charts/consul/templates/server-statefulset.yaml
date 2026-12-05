@@ -221,7 +221,7 @@ spec:
       topologySpreadConstraints:
         {{ tpl .Values.server.topologySpreadConstraints . | nindent 8 | trim }}
     {{- end }}
-      terminationGracePeriodSeconds: 30
+      terminationGracePeriodSeconds: {{ .Values.server.terminationGracePeriodSeconds }}
       serviceAccountName: {{ template "consul.fullname" . }}-server
       {{- if not .Values.global.openshift.enabled }}
       securityContext:
@@ -627,6 +627,11 @@ spec:
             periodSeconds: 3
             successThreshold: 1
             timeoutSeconds: 5
+          {{- if .Values.server.preStopHook }}
+          lifecycle:
+            preStop:
+              {{- toYaml .Values.server.preStopHook | nindent 14 }}
+          {{- end }}    
           {{- if .Values.server.resources }}
           resources:
             {{- if eq (typeOf .Values.server.resources) "string" }}
