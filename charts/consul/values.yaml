@@ -3238,7 +3238,7 @@ ambientMesh:
   # @type: string
   image: ""
 
-  # Port of the node proxy's transparent inbound listener in each pod network namespace.
+  # Port of the node-level inbound listener on the node proxy's pod IP.
   # @type: integer
   inboundPort: 15006
 
@@ -3259,11 +3259,11 @@ ambientMesh:
   # @type: string
   netnsHostDir: /var/run/netns
 
-  # Envoy admin port, bound on 127.0.0.1 of the node.
+  # Envoy admin port, bound on 127.0.0.1 in the node proxy's pod.
   # @type: integer
-  envoyAdminPort: 19100
+  envoyAdminPort: 19000
 
-  # Readiness port, bound on the node IP.
+  # Readiness port, bound on the node proxy's pod IP.
   # @type: integer
   readyPort: 21100
 
@@ -3278,7 +3278,6 @@ ambientMesh:
       cpu: "100m"
     limits:
       memory: "512Mi"
-      cpu: null
 
   # @type: string
   nodeSelector: null
