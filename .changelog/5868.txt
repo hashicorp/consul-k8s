@@ -1,0 +1,3 @@
+```release-note:security
+helm: Make the `generate-manifests` pre-upgrade hook ClusterRole read-only. The role no longer grants `create` or `update` on `serviceintentions`, `gatewayclassconfigs` or `gatewaypolicies` across the cluster. It keeps only `get` and `list` on `gatewaypolicies`, which is all the `generate-manifests` Job needs.
+```
