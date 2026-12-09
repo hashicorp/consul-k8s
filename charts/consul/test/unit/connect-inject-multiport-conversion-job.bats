@@ -35,7 +35,7 @@ load _helpers
   [ "$(echo "$object" | yq -r '.metadata.annotations."helm.sh/hook"')" = "post-upgrade" ]
   [ "$(echo "$object" | yq -r '.metadata.annotations."helm.sh/hook-delete-policy"')" = "before-hook-creation,hook-succeeded" ]
   [ "$(echo "$object" | yq -r '.spec.backoffLimit')" = "3" ]
-  [ "$(echo "$object" | yq -r '.spec.template.spec.serviceAccountName')" = "release-name-consul-connect-injector" ]
+  [ "$(echo "$object" | yq -r '.spec.template.spec.serviceAccountName')" = "release-name-consul-connect-inject-multiport-conversion" ]
   [ "$(echo "$object" | yq -r '.spec.template.metadata.annotations."consul.hashicorp.com/connect-inject"')" = "false" ]
 
   local args=$(echo "$object" | yq -r '.spec.template.spec.containers[0].args[]')
@@ -132,16 +132,134 @@ load _helpers
   [ "$(echo "$object" | yq -r '.spec.template.spec.tolerations[0].key')" = "dedicated" ]
 }
 
-@test "connectInject/multiport conversion: injector ClusterRole can list namespaces and update every converted workload kind" {
+@test "connectInject/multiport conversion: injector ClusterRole has no StatefulSet, DaemonSet or ReplicaSet access" {
   cd `chart_dir`
-  local object=$(helm template -s templates/connect-inject-clusterrole.yaml .)
+  local object=$(helm template \
+    --is-upgrade \
+    -s templates/connect-inject-clusterrole.yaml \
+    --set 'connectInject.multiportServiceRegistration.conversionStrategy=TRANSLATE' \
+    .)
 
-  [ "$(echo "$object" | yq '[.rules[] | select(.apiGroups == [""] and (.resources | index("namespaces")) and (.verbs | index("list")))] | length')" -gt 0 ]
-  for resource in deployments statefulsets daemonsets; do
-    [ "$(echo "$object" | yq "[.rules[] | select(.apiGroups == [\"apps\"] and (.resources | index(\"$resource\")) and (.verbs | index(\"get\")) and (.verbs | index(\"list\")) and (.verbs | index(\"update\")))] | length")" -gt 0 ]
+  for resource in statefulsets daemonsets replicasets; do
+    [ "$(echo "$object" | yq "[.rules[] | select(.resources | index(\"$resource\"))] | length")" = "0" ]
   done
+}
 
-  # The stranded-workload scan reads Pods and follows ReplicaSets one hop.
-  [ "$(echo "$object" | yq '[.rules[] | select(.apiGroups == [""] and (.resources | index("pods")) and (.verbs | index("list")))] | length')" -gt 0 ]
-  [ "$(echo "$object" | yq '[.rules[] | select(.apiGroups == ["apps"] and (.resources | index("replicasets")) and (.verbs | index("get")))] | length')" -gt 0 ]
+@test "connectInject/multiport conversion: no dedicated RBAC is rendered on install" {
+  cd `chart_dir`
+  for t in serviceaccount clusterrole clusterrolebinding; do
+    assert_empty helm template \
+      -s templates/connect-inject-multiport-conversion-$t.yaml \
+      --set 'connectInject.multiportServiceRegistration.conversionStrategy=TRANSLATE' \
+      .
+  done
+}
+
+@test "connectInject/multiport conversion: NONE renders no dedicated RBAC on upgrade" {
+  cd `chart_dir`
+  for t in serviceaccount clusterrole clusterrolebinding; do
+    assert_empty helm template \
+      --is-upgrade \
+      -s templates/connect-inject-multiport-conversion-$t.yaml \
+      .
+  done
+}
+
+@test "connectInject/multiport conversion: disabled injector renders no dedicated RBAC" {
+  cd `chart_dir`
+  for t in serviceaccount clusterrole clusterrolebinding; do
+    assert_empty helm template \
+      --is-upgrade \
+      -s templates/connect-inject-multiport-conversion-$t.yaml \
+      --set 'connectInject.enabled=false' \
+      --set 'connectInject.multiportServiceRegistration.conversionStrategy=TRANSLATE' \
+      .
+  done
+}
+
+@test "connectInject/multiport conversion: enabled registration renders no dedicated RBAC" {
+  cd `chart_dir`
+  for t in serviceaccount clusterrole clusterrolebinding; do
+    assert_empty helm template \
+      --is-upgrade \
+      -s templates/connect-inject-multiport-conversion-$t.yaml \
+      --set 'connectInject.multiportServiceRegistration.enabled=true' \
+      .
+  done
+}
+
+@test "connectInject/multiport conversion: dedicated RBAC is a hook created before the Job and deleted on success" {
+  cd `chart_dir`
+  for t in serviceaccount clusterrole clusterrolebinding; do
+    local object=$(helm template \
+      --is-upgrade \
+      -s templates/connect-inject-multiport-conversion-$t.yaml \
+      --set 'connectInject.multiportServiceRegistration.conversionStrategy=DECOMMISSION' \
+      .)
+
+    [ "$(echo "$object" | yq -r '.metadata.name')" = "release-name-consul-connect-inject-multiport-conversion" ]
+    [ "$(echo "$object" | yq -r '.metadata.annotations."helm.sh/hook"')" = "post-upgrade" ]
+    [ "$(echo "$object" | yq -r '.metadata.annotations."helm.sh/hook-weight"')" = "-1" ]
+    [ "$(echo "$object" | yq -r '.metadata.annotations."helm.sh/hook-delete-policy"')" = "before-hook-creation,hook-succeeded" ]
+  done
+}
+
+@test "connectInject/multiport conversion: ClusterRoleBinding binds the dedicated ClusterRole to the dedicated ServiceAccount" {
+  cd `chart_dir`
+  local object=$(helm template \
+    --is-upgrade \
+    -s templates/connect-inject-multiport-conversion-clusterrolebinding.yaml \
+    --set 'connectInject.multiportServiceRegistration.conversionStrategy=TRANSLATE' \
+    --namespace consul \
+    .)
+
+  [ "$(echo "$object" | yq -r '.roleRef.kind')" = "ClusterRole" ]
+  [ "$(echo "$object" | yq -r '.roleRef.name')" = "release-name-consul-connect-inject-multiport-conversion" ]
+  [ "$(echo "$object" | yq -r '.subjects | length')" = "1" ]
+  [ "$(echo "$object" | yq -r '.subjects[0].kind')" = "ServiceAccount" ]
+  [ "$(echo "$object" | yq -r '.subjects[0].name')" = "release-name-consul-connect-inject-multiport-conversion" ]
+  [ "$(echo "$object" | yq -r '.subjects[0].namespace')" = "consul" ]
+}
+
+@test "connectInject/multiport conversion: dedicated ClusterRole grants only what the conversion command calls" {
+  cd `chart_dir`
+  local object=$(helm template \
+    --is-upgrade \
+    -s templates/connect-inject-multiport-conversion-clusterrole.yaml \
+    --set 'connectInject.multiportServiceRegistration.conversionStrategy=TRANSLATE' \
+    .)
+
+  [ "$(echo "$object" | yq -r '.rules | length')" = "4" ]
+  [ "$(echo "$object" | yq -c '.rules[] | select(.resources == ["namespaces"]) | .verbs')" = '["list"]' ]
+  [ "$(echo "$object" | yq -c '.rules[] | select(.resources == ["pods"]) | .verbs')" = '["list"]' ]
+  [ "$(echo "$object" | yq -c '.rules[] | select(.resources == ["replicasets"]) | .verbs')" = '["get"]' ]
+  [ "$(echo "$object" | yq -c '.rules[] | select(.resources == ["deployments","statefulsets","daemonsets"]) | .verbs')" = '["get","list","update"]' ]
+
+  # Nothing is created, deleted or patched.
+  [ "$(echo "$object" | yq '[.rules[].verbs[] | select(. == "create" or . == "delete" or . == "patch" or . == "*")] | length')" = "0" ]
+}
+
+@test "connectInject/multiport conversion: dedicated ClusterRole uses only the injector PodSecurityPolicy" {
+  cd `chart_dir`
+  local object=$(helm template \
+    --is-upgrade \
+    -s templates/connect-inject-multiport-conversion-clusterrole.yaml \
+    --set 'connectInject.multiportServiceRegistration.conversionStrategy=TRANSLATE' \
+    --set 'global.enablePodSecurityPolicies=true' \
+    .)
+
+  [ "$(echo "$object" | yq -c '.rules[] | select(.resources == ["podsecuritypolicies"]) | .resourceNames')" = '["release-name-consul-connect-injector"]' ]
+  [ "$(echo "$object" | yq -c '.rules[] | select(.resources == ["podsecuritypolicies"]) | .verbs')" = '["use"]' ]
+}
+
+@test "connectInject/multiport conversion: dedicated ServiceAccount carries global imagePullSecrets" {
+  cd `chart_dir`
+  local object=$(helm template \
+    --is-upgrade \
+    -s templates/connect-inject-multiport-conversion-serviceaccount.yaml \
+    --set 'connectInject.multiportServiceRegistration.conversionStrategy=TRANSLATE' \
+    --set 'global.imagePullSecrets[0].name=my-secret' \
+    .)
+
+  [ "$(echo "$object" | yq -r '.imagePullSecrets[0].name')" = "my-secret" ]
 }

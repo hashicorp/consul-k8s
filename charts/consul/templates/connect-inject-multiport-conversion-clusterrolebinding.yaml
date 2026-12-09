@@ -1,0 +1,27 @@
+{{- if eq (include "consul.multiportConversionJobEnabled" .) "true" }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ template "consul.fullname" . }}-connect-inject-multiport-conversion
+  labels:
+    app: {{ template "consul.name" . }}
+    chart: {{ template "consul.chart" . }}
+    heritage: {{ .Release.Service }}
+    release: {{ .Release.Name }}
+    component: connect-inject-multiport-conversion
+    {{- if .Values.global.extraLabels }}
+      {{- toYaml .Values.global.extraLabels | nindent 4 }}
+    {{- end }}
+  annotations:
+    "helm.sh/hook": post-upgrade
+    "helm.sh/hook-weight": "-1"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ template "consul.fullname" . }}-connect-inject-multiport-conversion
+subjects:
+- kind: ServiceAccount
+  name: {{ template "consul.fullname" . }}-connect-inject-multiport-conversion
+  namespace: {{ .Release.Namespace }}
+{{- end }}

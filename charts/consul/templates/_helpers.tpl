@@ -1062,3 +1062,17 @@ true
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+Returns "true" when the multiport conversion post-upgrade Job is rendered.
+The Job and its dedicated ServiceAccount, ClusterRole and ClusterRoleBinding
+share this condition so the RBAC never outlives or precedes the Job.
+*/}}
+{{- define "consul.multiportConversionJobEnabled" -}}
+{{- $connectInjectEnabled := or (and (ne (.Values.connectInject.enabled | toString) "-") .Values.connectInject.enabled) (and (eq (.Values.connectInject.enabled | toString) "-") .Values.global.enabled) -}}
+{{- $multiportEnabled := .Values.connectInject.multiportServiceRegistration.enabled -}}
+{{- $strategy := .Values.connectInject.multiportServiceRegistration.conversionStrategy -}}
+{{- if and .Release.IsUpgrade $connectInjectEnabled (not $multiportEnabled) (ne $strategy "NONE") -}}
+true
+{{- end -}}
+{{- end -}}
