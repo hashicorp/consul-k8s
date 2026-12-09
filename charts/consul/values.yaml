@@ -1444,6 +1444,85 @@ server:
     # @type: string
     annotations: null
 
+  # Configures a dedicated Kubernetes Service of type LoadBalancer per server
+  # StatefulSet replica, so each Consul server can be reached individually
+  # from outside the Kubernetes cluster.
+  exposeServicePerReplica:
+    # When enabled, deploys one Kubernetes Service per server replica.
+    # @type: boolean
+    enabled: false
+    # When enabled, each server looks up its own per-replica Service's
+    # external address at startup and advertises that address instead of
+    # its pod IP. Has no effect unless `enabled` is also true. Defaults to
+    # false so existing clusters keep advertising their pod IP unless this
+    # is explicitly opted into.
+    #
+    # Because the per-replica Services do not expose the WAN gossip port
+    # (8302), `advertise_addr_wan` is kept on the pod's internal IP by default
+    # so servers can still reach one another's WAN gossip endpoint. Set
+    # `advertiseWan` to advertise the LoadBalancer address for WAN gossip too.
+    # @type: boolean
+    advertise: false
+    # When enabled along with `advertise`, servers also advertise their
+    # per-replica Service's external address for WAN gossip, and the WAN
+    # gossip port (8302, TCP and UDP) is exposed on each per-replica Service
+    # so the advertised WAN address is reachable. Has no effect unless
+    # `advertise` is also true. Defaults to false: WAN gossip then stays on
+    # each server's internal pod IP, since the per-replica Services do not
+    # expose the WAN gossip port by default.
+    # @type: boolean
+    advertiseWan: false
+    # Ports to expose on each per-replica service. The defaults expose the
+    # serf LAN port (`server.ports.serflan.port`, as both TCP and UDP, since
+    # gossip uses both) and the server RPC port (8300), which are the ports a
+    # server needs reachable from outside the Kubernetes network for other
+    # agents to join and communicate with it.
+    #
+    # NOTE: the default port list mixes TCP and UDP on one LoadBalancer
+    # Service, which Kubernetes 1.22 and 1.23 reject unless the
+    # MixedProtocolLBService feature gate is explicitly enabled on
+    # kube-apiserver. On Kubernetes 1.24+ mixed protocols are always allowed.
+    # To deploy on 1.22/1.23 without the feature gate, override `ports` so all
+    # entries use a single protocol.
+    #
+    # ```yaml
+    # ports:
+    #   - name: serflan-tcp
+    #     port: 8301
+    #     targetPort: 8301
+    #     protocol: TCP
+    #   - name: serflan-udp
+    #     port: 8301
+    #     targetPort: 8301
+    #     protocol: UDP
+    #   - name: rpc
+    #     port: 8300
+    #     targetPort: 8300
+    # ```
+    #
+    # @type: array<map>
+    ports:
+      - name: serflan-tcp
+        protocol: TCP
+      - name: serflan-udp
+        protocol: UDP
+      - name: rpc
+        port: 8300
+        targetPort: 8300
+    # This value defines additional annotations for the per-replica server
+    # services. This should be formatted as a multi-line string.
+    #
+    # The replica's StatefulSet ordinal is available as `.index` so you can
+    # template a unique value per service, e.g. for external-dns:
+    #
+    # ```yaml
+    # annotations: |
+    #   external-dns.alpha.kubernetes.io/hostname: consul-server-{{ .index }}.example.com
+    # ```
+    #
+    # @type: string
+    annotations: null
+
   # Server service properties.
   service:
     # Annotations to apply to the server service.
