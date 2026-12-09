@@ -189,7 +189,19 @@ func TestConnectInject_ProxyLifecycleShutdown(t *testing.T) {
 					}
 					logger.Logf(t, "checking connectivity to static-server from terminating pod %s", clientPodName)
 					output, err := k8s.RunKubectlAndGetOutputE(t, ctx.KubectlOptions(t), args...)
-					require.NoError(t, err)
+					if err != nil {
+						// On OpenShift (CRI-O) a probe that is in flight when the grace period
+						// ends can fail because the pod is already gone (NotFound for this pod)
+						// or because CRI-O rejects exec on the stopped container. Only accept
+						// these once the grace period has elapsed; earlier means the proxy
+						// terminated too early and must fail the test.
+						podGone := strings.Contains(output, "not found") && strings.Contains(output, clientPodName)
+						execRejected := strings.Contains(output, "container is not created or running")
+						if (cfg.EnableOpenshift || cfg.UseOpenshift) && !time.Now().Before(graceDeadline) && (podGone || execRejected) {
+							break
+						}
+						require.NoError(t, err)
+					}
 
 					require.Condition(t, func() bool {
 						return !strings.Contains(output, "curl: (7) Failed to connect")
@@ -213,6 +225,10 @@ func TestConnectInject_ProxyLifecycleShutdown(t *testing.T) {
 					require.Condition(r, func() bool {
 						exists := false
 						if strings.Contains(output, "curl: (7) Failed to connect") {
+							exists = true
+						}
+						// CRI-O rejects exec once the terminating container has stopped.
+						if (cfg.EnableOpenshift || cfg.UseOpenshift) && strings.Contains(output, "container is not created or running") {
 							exists = true
 						}
 						return exists
