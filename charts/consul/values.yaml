@@ -4013,10 +4013,29 @@ ai:
   #   - The post-install Job, ServiceAccount, ClusterRole, and ClusterRoleBinding
   #     are not created.
   #   - The connect-inject controller does NOT start the InferenceModelConfig watcher.
+  #   - The ai-cleanup Job, ServiceAccount, ClusterRole, and ClusterRoleBinding
+  #     are still created as a pre-delete hook. They are also created as a
+  #     pre-upgrade hook only when at least one AI CRD is present in the cluster
+  #     (AI was previously enabled). If AI was never enabled, the pre-upgrade
+  #     hook is skipped.
   # OBO sidecars are not affected by this setting. They are injected into
   # any pod with the consul.hashicorp.com/ai-role=ai-agent annotation.
   # @type: boolean
   enabled: false
+
+  # Configuration for the ai-cleanup Helm hook Job, which deletes AI custom
+  # resources on helm uninstall and when disabling AI.
+  cleanup:
+    # Resource requests and limits for the ai-cleanup hook Job.
+    # @recurse: false
+    # @type: map
+    resources:
+      requests:
+        memory: "128Mi"
+        cpu: "50m"
+      limits:
+        memory: "128Mi"
+        cpu: "50m"
 
   inferenceModel:
     defaults:

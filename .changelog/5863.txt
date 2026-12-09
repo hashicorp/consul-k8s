@@ -1,0 +1,3 @@
+```release-note:bug
+helm: increase the ai-cleanup hook memory default to 128Mi via ai.cleanup.resources, and skip the pre-upgrade hook when AI was never enabled (no AI CRDs present in the cluster).
+```

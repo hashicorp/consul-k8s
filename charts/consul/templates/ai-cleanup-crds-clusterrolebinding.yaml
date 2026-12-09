@@ -1,4 +1,5 @@
 {{- $aiEnabled := and .Values.ai .Values.ai.enabled -}}
+{{- $aiCRDsPresent := include "consul.aiCRDsPresent" . -}}
 # Copyright (c) HashiCorp, Inc.
 # SPDX-License-Identifier: MPL-2.0
 apiVersion: rbac.authorization.k8s.io/v1
@@ -12,7 +13,7 @@ metadata:
     release: {{ .Release.Name }}
     component: ai-cleanup
   annotations:
-    "helm.sh/hook": pre-delete{{ if not $aiEnabled }},pre-upgrade{{ end }}
+    "helm.sh/hook": pre-delete{{ if and (not $aiEnabled) $aiCRDsPresent }},pre-upgrade{{ end }}
     "helm.sh/hook-weight": "-10"
     "helm.sh/hook-delete-policy": hook-succeeded,before-hook-creation
 roleRef:
