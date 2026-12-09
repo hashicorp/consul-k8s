@@ -1,0 +1,3 @@
+```release-note:security
+helm: run the multiport conversion post-upgrade Job under a dedicated, hook-scoped ServiceAccount and ClusterRole, and remove StatefulSet, DaemonSet and ReplicaSet access from the connect-injector ClusterRole. The connect-injector no longer keeps cluster-wide workload update rights after an upgrade.
+```

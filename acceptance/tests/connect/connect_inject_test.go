@@ -372,10 +372,10 @@ func multiportGateTestPod(name string, annotations map[string]string, portCounts
 // DECOMMISSION opts every mesh-eligible workload out of injection.
 //
 // It runs the real Job, so it is also the only coverage for the Job's RBAC:
-// the injector ClusterRole must allow updating StatefulSets and DaemonSets, and
-// listing Pods and reading ReplicaSets for the scan that reports workloads the
-// Job cannot rewrite. Unit tests inject a client and cannot catch a missing
-// permission.
+// the Job's dedicated hook-scoped ClusterRole must allow updating Deployments,
+// StatefulSets and DaemonSets, and listing Pods and reading ReplicaSets for the
+// scan that reports workloads the Job cannot rewrite. Unit tests inject a
+// client and cannot catch a missing permission.
 func TestConnectInject_MultiportConversionStrategies(t *testing.T) {
 	cfg := suite.Config()
 	ctx := suite.Environment().DefaultContext(t)

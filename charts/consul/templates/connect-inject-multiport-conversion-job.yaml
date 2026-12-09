@@ -1,4 +1,3 @@
-{{- $connectInjectEnabled := or (and (ne (.Values.connectInject.enabled | toString) "-") .Values.connectInject.enabled) (and (eq (.Values.connectInject.enabled | toString) "-") .Values.global.enabled) -}}
 {{- $multiportEnabled := .Values.connectInject.multiportServiceRegistration.enabled -}}
 {{- $strategy := .Values.connectInject.multiportServiceRegistration.conversionStrategy -}}
 {{- $supportedStrategies := list "NONE" "TRANSLATE" "DECOMMISSION" -}}
@@ -8,7 +7,7 @@
 {{- if and $multiportEnabled (ne $strategy "NONE") -}}
 {{- fail "connectInject.multiportServiceRegistration.conversionStrategy must be NONE when multiport service registration is enabled" -}}
 {{- end -}}
-{{- if and .Release.IsUpgrade $connectInjectEnabled (not $multiportEnabled) (ne $strategy "NONE") }}
+{{- if eq (include "consul.multiportConversionJobEnabled" .) "true" }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -41,7 +40,7 @@ spec:
         "consul.hashicorp.com/mesh-inject": "false"
     spec:
       restartPolicy: Never
-      serviceAccountName: {{ template "consul.fullname" . }}-connect-injector
+      serviceAccountName: {{ template "consul.fullname" . }}-connect-inject-multiport-conversion
       {{- include "consul.podSecurityContext" . | nindent 6 }}
       containers:
         - name: convert-multiport-services
