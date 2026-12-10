@@ -60,7 +60,7 @@ load _helpers
   [ "${actual}" != null ]
 }
 
-@test "webhookCertManager/ClusterRole: sets get, list, watch, and patch access to mutatingwebhookconfigurations" {
+@test "webhookCertManager/ClusterRole: sets only get and patch access to the connect-injector webhook configurations" {
   cd `chart_dir`
   local object=$(helm template \
       -s templates/webhook-cert-manager-clusterrole.yaml  \
@@ -68,23 +68,69 @@ load _helpers
       . | tee /dev/stderr |
       yq -r '.rules[1]' | tee /dev/stderr)
 
-  local actual=$(echo $object | yq -r '.resources[0]' | tee /dev/stderr)
-  [ "${actual}" = "mutatingwebhookconfigurations" ]
-
   local actual=$(echo $object | yq -r '.apiGroups[0]' | tee /dev/stderr)
   [ "${actual}" = "admissionregistration.k8s.io" ]
 
-  local actual=$(echo $object | yq -r '.verbs | index("get")' | tee /dev/stderr)
-  [ "${actual}" != null ]
+  local actual=$(echo $object | yq -c '.resources' | tee /dev/stderr)
+  [ "${actual}" = '["mutatingwebhookconfigurations","validatingwebhookconfigurations"]' ]
 
-  local actual=$(echo $object | yq -r '.verbs | index("list")' | tee /dev/stderr)
-  [ "${actual}" != null ]
+  local actual=$(echo $object | yq -c '.resourceNames' | tee /dev/stderr)
+  [ "${actual}" = '["release-name-consul-connect-injector"]' ]
 
-  local actual=$(echo $object | yq -r '.verbs | index("patch")' | tee /dev/stderr)
-  [ "${actual}" != null ]
+  local actual=$(echo $object | yq -c '.verbs' | tee /dev/stderr)
+  [ "${actual}" = '["get","patch"]' ]
+}
 
-  local actual=$(echo $object | yq -r '.verbs | index("watch")' | tee /dev/stderr)
-  [ "${actual}" != null ]
+@test "webhookCertManager/ClusterRole: no rule grants unrestricted access to webhook configurations" {
+  cd `chart_dir`
+  local actual=$(helm template \
+      -s templates/webhook-cert-manager-clusterrole.yaml  \
+      --set 'connectInject.enabled=true' \
+      --set 'global.enablePodSecurityPolicies=true' \
+      . | tee /dev/stderr |
+      yq '[.rules[] | select(.apiGroups | index("admissionregistration.k8s.io")) | select((.resourceNames | length) == 0)] | length' | tee /dev/stderr)
+  [ "${actual}" = "0" ]
+}
+
+@test "webhookCertManager/ClusterRole: webhook resourceNames follow fullnameOverride" {
+  cd `chart_dir`
+  local actual=$(helm template \
+      -s templates/webhook-cert-manager-clusterrole.yaml  \
+      --set 'connectInject.enabled=true' \
+      --set 'fullnameOverride=custom' \
+      . | tee /dev/stderr |
+      yq -c '.rules[1].resourceNames' | tee /dev/stderr)
+  [ "${actual}" = '["custom-connect-injector"]' ]
+}
+
+@test "webhookCertManager/ClusterRole: webhook resourceNames match the names the cert manager is configured to patch" {
+  cd `chart_dir`
+  local allowed=$(helm template \
+      -s templates/webhook-cert-manager-clusterrole.yaml  \
+      --set 'connectInject.enabled=true' \
+      . | tee /dev/stderr |
+      yq -c '.rules[1].resourceNames | sort' | tee /dev/stderr)
+
+  local configured=$(helm template \
+      -s templates/webhook-cert-manager-configmap.yaml  \
+      --set 'connectInject.enabled=true' \
+      . | tee /dev/stderr |
+      yq -r '.data["webhook-config.json"]' | yq -c '[.[].name] | unique | sort' | tee /dev/stderr)
+  [ "${allowed}" = "${configured}" ]
+
+  local mutating=$(helm template \
+      -s templates/connect-inject-mutatingwebhookconfiguration.yaml  \
+      --set 'connectInject.enabled=true' \
+      . | tee /dev/stderr |
+      yq -r '.metadata.name' | tee /dev/stderr)
+  [ "[\"${mutating}\"]" = "${allowed}" ]
+
+  local validating=$(helm template \
+      -s templates/connect-inject-validatingwebhookconfiguration.yaml  \
+      --set 'connectInject.enabled=true' \
+      . | tee /dev/stderr |
+      yq -r '.metadata.name' | tee /dev/stderr)
+  [ "[\"${validating}\"]" = "${allowed}" ]
 }
 
 @test "webhookCertManager/ClusterRole: sets get access to deployments" {

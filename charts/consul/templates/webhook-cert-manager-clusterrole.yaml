@@ -23,15 +23,19 @@ rules:
   - patch
   - update
   - watch
+# Only the webhook configurations listed in webhook-cert-manager-configmap.yaml
+# may be read or patched. The command fetches and patches them by name
+# (control-plane/helper/webhook-configuration), so list and watch are not
+# needed and the rule is scoped with resourceNames.
 - apiGroups:
   - admissionregistration.k8s.io
   resources:
   - mutatingwebhookconfigurations
   - validatingwebhookconfigurations
+  resourceNames:
+  - {{ template "consul.fullname" . }}-connect-injector
   verbs:
   - get
-  - list
-  - watch
   - patch
 - apiGroups:
   - apps
