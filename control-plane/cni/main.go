@@ -6,16 +6,20 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/containernetworking/cni/pkg/skel"
 	"github.com/containernetworking/cni/pkg/types"
 	current "github.com/containernetworking/cni/pkg/types/100"
 	cniv "github.com/containernetworking/cni/pkg/version"
+	"github.com/hashicorp/consul-k8s/control-plane/cni/config"
 	"github.com/hashicorp/consul-k8s/version"
 	"github.com/hashicorp/consul/sdk/nftables"
 	"github.com/hashicorp/go-hclog"
@@ -263,16 +267,27 @@ func (c *Command) cmdAdd(args *skel.CmdArgs) error {
 	// Set NetNS passed through the CNI.
 	nftCfg.NetNS = args.Netns
 
-	// Set the provider to a fake provider in testing, otherwise use the default
-	// nft Provider
+	// Set the provider to a fake provider in testing. If install-cni installed the bundled consul-nft
+	// (-install-nft-bundle, e.g. on GKE), use a provider that prefers it. Otherwise leave the provider unset
+	// so that the default provider runs the node's nft.
+	usingBundle := false
 	if c.nftablesProvider != nil {
 		nftCfg.NftablesProvider = c.nftablesProvider
+	} else if dirs := bundledNftDirs(cfg.CNIBinDir); hasNftBundle(dirs) {
+		logger.Debug("using bundled nft", "dirs", dirs)
+		nftCfg.NftablesProvider = newNftProvider(logger, args.Netns, dirs...)
+		usingBundle = true
 	}
 
 	// Apply the nft rules.
 	err = nftables.Setup(nftCfg, dualStack)
 	if err != nil {
-		return fmt.Errorf("could not apply nftables rules: %v", err)
+		// Point Kubernetes users at the bundled nft when the node's own nft could not run at all.
+		// Nomad has no Helm values, so the hint does not apply there.
+		if !usingBundle && cniArgsNftCfg == "" && nodeNftUnusable(err) {
+			return fmt.Errorf("could not apply nftables rules: %w; %s", err, nftBundleHint)
+		}
+		return fmt.Errorf("could not apply nftables rules: %w", err)
 	}
 
 	if cniArgsNftCfg == "" {
@@ -311,37 +326,49 @@ func main() {
 }
 
 func resolveKubeconfigPath(dir, base string) (string, error) {
-	// we  will return the actual kubeconfig path if present
 	stable := filepath.Join(dir, base)
+
+	var newest string
+	var newestTime time.Time
+
 	if fi, err := os.Stat(stable); err == nil && !fi.IsDir() {
-		return stable, nil
+		// Preserve exact-path precedence for non-default kubeconfig names.
+		if base != config.DefaultKubeconfig {
+			return stable, nil
+		}
+
+		// Include the legacy kubeconfig in the modification-time comparison
+		// to prevent stale files from taking precedence over newer
+		// installation-specific kubeconfigs following an upgrade.
+		newest = stable
+		newestTime = fi.ModTime()
 	}
-	// this will be a fallback to find the most recently modified kubeconfig file with the given base name pattern
-	// example file names: kubeconfig-<time.Now().UnixNano()>.
+
+	// Find installation-specific kubeconfig files with the given base name.
 	pattern := stable + "-*"
 	matches, err := filepath.Glob(pattern)
 	if err != nil {
 		return "", fmt.Errorf("glob failed for %s: %w", pattern, err)
 	}
-	if len(matches) == 0 {
+
+	if len(matches) == 0 && newest == "" {
 		return "", fmt.Errorf("no kubeconfig found at %s or %s-*", stable, stable)
 	}
 
-	var newest string
-	var newestTime time.Time
-
-	// we are looping over the matched files to find the most recently modified kubeconfig file, with O(n) complexity
+	// Select the most recently modified kubeconfig, preferring the
+	// exact path when modification times are equal.
 	for _, fp := range matches {
 		fi, err := os.Stat(fp)
 		if err != nil || fi.IsDir() {
 			continue
 		}
-		if fi.ModTime().After(newestTime) {
+
+		if newest == "" || fi.ModTime().After(newestTime) {
 			newestTime = fi.ModTime()
 			newest = fp
 		}
 	}
-	// checking if a file was found
+
 	if newest == "" {
 		return "", fmt.Errorf("no valid kubeconfig found at %s or %s-*", stable, stable)
 	}
@@ -548,4 +575,18 @@ func (c *Command) updateTransparentProxyStatusAnnotation(podName, namespace, sta
 	pod.Annotations[keyTransparentProxyStatus] = status
 	_, err = c.client.CoreV1().Pods(namespace).Update(context.Background(), pod, metav1.UpdateOptions{})
 	return err == nil
+}
+
+const nftBundleHint = "the node's own nft is missing or too old (for example on GKE Container-Optimized OS); " +
+	"set connectInject.cni.installNftBundle=true so consul-cni uses its bundled nft"
+
+// nodeNftUnusable reports whether the node's nft could not run at all, as opposed to running and
+// rejecting a rule.
+func nodeNftUnusable(err error) bool {
+	// No nft (or nsenter) on PATH, e.g. GKE <= 1.36. The sdk wraps exec.LookPath's error with %w.
+	if errors.Is(err, exec.ErrNotFound) {
+		return true
+	}
+	// nft < 0.8.4 can't read a script from stdin, e.g. GKE 1.37 (COS 133 ships nft 0.8).
+	return strings.Contains(err.Error(), `Could not open file "-"`)
 }

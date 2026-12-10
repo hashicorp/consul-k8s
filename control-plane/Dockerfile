@@ -19,12 +19,14 @@
 ARG GOLANG_VERSION
 FROM golang:${GOLANG_VERSION}-alpine3.23 AS go-discover
 # Build go-discover in a synthetic module so we can pin patched versions of
-# golang.org/x/crypto (>=v0.59.0) and golang.org/x/net (>=v0.62.0) via MVS,
-# overriding the older versions bundled with go-discover v1.5.0.
+# golang.org/x/crypto (>=v0.59.0), golang.org/x/net (>=v0.62.0) and
+# go.opentelemetry.io/otel (>=v1.47.0) via MVS, overriding the older versions
+# bundled with go-discover v1.5.0.
 RUN mkdir /build && cd /build && \
     go mod init godisc_builder && \
     go get github.com/hashicorp/go-discover/cmd/discover@v1.5.0 && \
-    go get golang.org/x/crypto@v0.59.0 golang.org/x/net@v0.62.0 google.golang.org/grpc@v1.84.0 && \
+    go get golang.org/x/crypto@v0.59.0 golang.org/x/net@v0.62.0 google.golang.org/grpc@v1.84.0 \
+        go.opentelemetry.io/otel@v1.47.0 go.opentelemetry.io/otel/trace@v1.47.0 && \
     CGO_ENABLED=0 GOFLAGS=-mod=mod go build -o /go/bin/discover github.com/hashicorp/go-discover/cmd/discover
 
 # dev copies the binary from a local build
@@ -58,6 +60,23 @@ ENV VERSION=${VERSION}
 
 # Add --upgrade to ensure the latest security patches for iputils are applied
 RUN apk add --no-cache --upgrade ca-certificates libcap openssl su-exec iputils libc6-compat nftables zlib
+
+# Bundle the nft binary installed above with its shared libraries and loader. When enabled with
+# -install-nft-bundle (Helm: connectInject.cni.installNftBundle), install-cni copies it to the node so the CNI
+# plugin can apply nftables rules on nodes without a usable nft (e.g. GKE Container-Optimized OS).
+# Otherwise it is not copied and the plugin uses the node's nft.
+RUN set -eu; d=/bin/consul-nft; \
+    loader=$(ldd /usr/sbin/nft | sed -n 's|^[[:space:]]*\(/[^ ]*\) (.*|\1|p'); \
+    test -n "$loader"; \
+    mkdir -p "$d/lib"; \
+    cp /usr/sbin/nft "$d/nft"; \
+    cp -L "$loader" "$d/ld.so"; \
+    for lib in $(ldd /usr/sbin/nft | sed -n 's|.*=> \(/[^ ]*\) .*|\1|p'); do cp -L "$lib" "$d/lib/"; done; \
+    chmod 0755 "$d" "$d/lib" "$d/nft" "$d/ld.so"; \
+    chmod 0644 "$d"/lib/*; \
+    deps=$("$d/ld.so" --library-path "$d/lib" --list "$d/nft"); \
+    if echo "$deps" | grep -q "not found"; then echo "$deps"; exit 1; fi; \
+    if echo "$deps" | grep "=>" | grep -v "=> $d/" | grep -v "=> $loader "; then exit 1; fi
 
 # Create a non-root user to run the software.
 RUN addgroup ${BIN_NAME} && \
@@ -111,6 +130,23 @@ ENV VERSION=${PRODUCT_VERSION}
 
 # Add --upgrade to ensure the latest security patches for iputils are applied
 RUN apk add --no-cache --upgrade ca-certificates libcap openssl su-exec iputils gcompat libc6-compat libstdc++ nftables zlib
+
+# Bundle the nft binary installed above with its shared libraries and loader. When enabled with
+# -install-nft-bundle (Helm: connectInject.cni.installNftBundle), install-cni copies it to the node so the CNI
+# plugin can apply nftables rules on nodes without a usable nft (e.g. GKE Container-Optimized OS).
+# Otherwise it is not copied and the plugin uses the node's nft.
+RUN set -eu; d=/bin/consul-nft; \
+    loader=$(ldd /usr/sbin/nft | sed -n 's|^[[:space:]]*\(/[^ ]*\) (.*|\1|p'); \
+    test -n "$loader"; \
+    mkdir -p "$d/lib"; \
+    cp /usr/sbin/nft "$d/nft"; \
+    cp -L "$loader" "$d/ld.so"; \
+    for lib in $(ldd /usr/sbin/nft | sed -n 's|.*=> \(/[^ ]*\) .*|\1|p'); do cp -L "$lib" "$d/lib/"; done; \
+    chmod 0755 "$d" "$d/lib" "$d/nft" "$d/ld.so"; \
+    chmod 0644 "$d"/lib/*; \
+    deps=$("$d/ld.so" --library-path "$d/lib" --list "$d/nft"); \
+    if echo "$deps" | grep -q "not found"; then echo "$deps"; exit 1; fi; \
+    if echo "$deps" | grep "=>" | grep -v "=> $d/" | grep -v "=> $loader "; then exit 1; fi
 
 # for FIPS CGO glibc compatibility in alpine
 # see https://github.com/golang/go/issues/59305
@@ -185,6 +221,23 @@ COPY LICENSE /licenses/mozilla.txt
 RUN microdnf update -y && \
     microdnf install -y ca-certificates libcap openssl shadow-utils nftables && \
     microdnf clean all
+
+# Bundle the nft binary installed above with its shared libraries and loader. When enabled with
+# -install-nft-bundle (Helm: connectInject.cni.installNftBundle), install-cni copies it to the node so the CNI
+# plugin can apply nftables rules on nodes without a usable nft (e.g. GKE Container-Optimized OS).
+# Otherwise it is not copied and the plugin uses the node's nft.
+RUN set -eu; d=/bin/consul-nft; \
+    loader=$(ldd /usr/sbin/nft | sed -n 's|^[[:space:]]*\(/[^ ]*\) (.*|\1|p'); \
+    test -n "$loader"; \
+    mkdir -p "$d/lib"; \
+    cp /usr/sbin/nft "$d/nft"; \
+    cp -L "$loader" "$d/ld.so"; \
+    for lib in $(ldd /usr/sbin/nft | sed -n 's|.*=> \(/[^ ]*\) .*|\1|p'); do cp -L "$lib" "$d/lib/"; done; \
+    chmod 0755 "$d" "$d/lib" "$d/nft" "$d/ld.so"; \
+    chmod 0644 "$d"/lib/*; \
+    deps=$("$d/ld.so" --library-path "$d/lib" --list "$d/nft"); \
+    if echo "$deps" | grep -q "not found"; then echo "$deps"; exit 1; fi; \
+    if echo "$deps" | grep "=>" | grep -v "=> $d/" | grep -v "=> $loader "; then exit 1; fi
 
 # Create a non-root user to run the software. On OpenShift, this
 # will not matter since the container is run as a random user and group
