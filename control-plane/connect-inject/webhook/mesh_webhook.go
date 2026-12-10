@@ -219,6 +219,16 @@ type MeshWebhook struct {
 	// from mesh services.
 	EnableConsulDNS bool
 
+	// EnableResidentMesh allows pods (via annotation) and namespaces (via label) to opt into the
+	// resident mesh, where a node-level proxy replaces the sidecar.
+	EnableResidentMesh bool
+
+	// ResidentInboundPort, ResidentOutboundPort and ResidentProxyMark configure the CNI redirection
+	// for resident pods. They must match the node-level proxy.
+	ResidentInboundPort  int
+	ResidentOutboundPort int
+	ResidentProxyMark    int
+
 	// EnableOpenShift indicates that when tproxy is enabled, the security context for the Envoy and init
 	// containers should not be added because OpenShift sets a random user for those and will not allow
 	// those containers to be created otherwise.
@@ -277,6 +287,23 @@ func (w *MeshWebhook) Handle(ctx context.Context, req admission.Request) admissi
 		return admission.Errored(http.StatusInternalServerError, fmt.Errorf("error creating default annotations: %s", err))
 	}
 
+	// Pods opted into the resident mesh are served by the node-level proxy and get no sidecar.
+	if w.EnableResidentMesh {
+		residentNS, err := w.Clientset.CoreV1().Namespaces().Get(ctx, req.Namespace, metav1.GetOptions{})
+		if err != nil {
+			w.Log.Error(err, "error fetching namespace metadata for resident mesh", "request name", req.Name)
+			return admission.Errored(http.StatusInternalServerError, fmt.Errorf("error getting namespace metadata: %s", err))
+		}
+		resident, err := w.residentMeshRequested(*residentNS, pod)
+		if err != nil {
+			w.Log.Error(err, "invalid resident mesh configuration", "request name", req.Name)
+			return admission.Errored(http.StatusBadRequest, fmt.Errorf("couldn't check if resident mesh is enabled: %w", err))
+		}
+		if resident {
+			return w.handleResident(ctx, req, *residentNS, pod, origPodJson)
+		}
+	}
+
 	// Check if we should inject, for example we don't inject in the
 	// system namespaces.
 	if shouldInject, err := w.shouldInject(pod, req.Namespace); err != nil {
@@ -304,6 +331,13 @@ func (w *MeshWebhook) Handle(ctx context.Context, req admission.Request) admissi
 	}
 
 	w.Log.Info("received pod", "name", req.Name, "ns", req.Namespace)
+
+	// Resident keys are owned by the webhook and the CNI plugin. Strip user-supplied values so a
+	// sidecar pod cannot make the CNI plugin skip sidecar traffic redirection.
+	delete(pod.Annotations, constants.KeyResidentMeshStatus)
+	delete(pod.Annotations, constants.AnnotationResidentNetNS)
+	delete(pod.Annotations, constants.AnnotationResidentRedirectConfig)
+	delete(pod.Labels, constants.KeyResidentMesh)
 
 	// Add our volume that will be shared by the init container and
 	// the sidecar for passing data in the pod.

@@ -98,10 +98,60 @@ The Helm chart is ideal for those who prefer to use Helm for automation for eith
  
    ``` bash
    helm install consul hashicorp/consul --set global.name=consul --create-namespace -n consul
+   ```
 
 Please see the many options supported in the `values.yaml`
 file. These are also fully documented directly on the
 [Consul website](https://www.consul.io/docs/platform/k8s/helm.html).
+
+## Resident mesh
+
+When `residentMesh.enabled` is true, Helm creates a namespaced
+`consul.hashicorp.com/v1alpha1` `ResidentMesh`. The connect-inject controller
+creates and owns the node-proxy pods directly. The CNI installer is unchanged.
+Use compatible Consul server, consul-k8s, and resident dataplane images.
+
+```yaml
+connectInject:
+  enabled: true
+  cni:
+    enabled: true
+residentMesh:
+  enabled: true
+  image: <resident-dataplane-image>
+  nodeProxy:
+    replicasPerNode: 2
+    rollout:
+      maxUnavailablePerNode: 1
+      maxSurgePerNode: 0
+      minReadySeconds: 10
+```
+
+Set `replicasPerNode` from 1 to 8. All replicas are active; there is no primary.
+The example retains at least one available proxy per eligible node during a
+planned replacement. To retain the full replica count during an update, set
+`maxUnavailablePerNode: 0` and `maxSurgePerNode: 1`, and leave capacity for
+the extra pod. The controller counts only non-terminating Ready pods that
+have met `minReadySeconds`. Per-node PodDisruptionBudgets also protect
+against Eviction API requests; neither rule prevents crashes, forced deletes,
+or deletion of the mesh itself.
+
+Inspect `kubectl -n <namespace> get residentmesh -o yaml` after installing or
+updating. Rollout completion requires `status.observedGeneration` to match
+`metadata.generation`, `status.nodesUpdated` to match `status.desiredNodes`,
+and the `Progressing` condition to report `Complete`. Helm `--wait` does not
+check these conditions. Deleting the resource garbage-collects its pods and
+budgets. Restrict write access to trusted release administrators: the pod
+template can run privileged containers on each selected node.
+
+Helm installs the shared CRD on a fresh install and leaves it in place on
+uninstall. Before enabling resident mesh on an existing Helm release, apply
+the [ResidentMesh CRD](./crds/residentmeshes.consul.hashicorp.com.yaml) if it
+is not already installed; Helm does not install or update CRDs on upgrade.
+
+If upgrading from an older resident proxy DaemonSet release, plan for an
+interruption. This chart replaces the DaemonSet with the `ResidentMesh` in the
+upgrade; it does not wait for the new pods before removing the old DaemonSet.
 
 ## API Gateway Probe Configuration
 

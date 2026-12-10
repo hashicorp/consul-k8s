@@ -148,6 +148,13 @@ type Command struct {
 
 	flagEnableOpenShift bool
 
+	// Resident mesh flags.
+	flagEnableResidentMesh   bool
+	flagResidentMeshName     string
+	flagResidentInboundPort  int
+	flagResidentOutboundPort int
+	flagResidentProxyMark    int
+
 	flagSet *flag.FlagSet
 	consul  *flags.ConsulFlags
 
@@ -274,6 +281,16 @@ func (c *Command) init() {
 		"Release prefix of the Consul installation used to determine Consul DNS Service name.")
 	c.flagSet.BoolVar(&c.flagEnableOpenShift, "enable-openshift", false,
 		"Indicates that the command runs in an OpenShift cluster.")
+	c.flagSet.BoolVar(&c.flagEnableResidentMesh, "enable-resident-mesh", false,
+		"Allow pods and namespaces to opt into the resident mesh, where a node-level proxy replaces the sidecar.")
+	c.flagSet.StringVar(&c.flagResidentMeshName, "resident-mesh-name", "",
+		"Name of the ResidentMesh resource managed in the release namespace.")
+	c.flagSet.IntVar(&c.flagResidentInboundPort, "resident-inbound-port", 15006,
+		"Port the resident node proxy accepts inbound mesh traffic on its pod IP.")
+	c.flagSet.IntVar(&c.flagResidentOutboundPort, "resident-outbound-port", 15001,
+		"Port of the resident node proxy's transparent outbound listener inside each pod network namespace.")
+	c.flagSet.IntVar(&c.flagResidentProxyMark, "resident-proxy-mark", 1337,
+		"SO_MARK set by the resident node proxy on upstream sockets so they bypass traffic redirection.")
 	c.flagSet.BoolVar(&c.flagEnableWebhookCAUpdate, "enable-webhook-ca-update", false,
 		"Enables updating the CABundle on the webhook within this controller rather than using the web cert manager.")
 	c.flagSet.BoolVar(&c.flagEnableAutoEncrypt, "enable-auto-encrypt", false,
@@ -554,6 +571,26 @@ func (c *Command) validateFlags() error {
 
 	if c.consul.Partition != "" && !c.flagEnablePartitions {
 		return errors.New("-enable-partitions must be set to 'true' if -partition is set")
+	}
+
+	if c.flagEnableResidentMesh {
+		if !c.flagEnableCNI {
+			return errors.New("-enable-cni must be set to 'true' if -enable-resident-mesh is set")
+		}
+		if c.flagResidentMeshName == "" {
+			return errors.New("-resident-mesh-name must be set if -enable-resident-mesh is set")
+		}
+		for name, port := range map[string]int{
+			"-resident-inbound-port":  c.flagResidentInboundPort,
+			"-resident-outbound-port": c.flagResidentOutboundPort,
+		} {
+			if port < 1 || port > 65535 {
+				return fmt.Errorf("%s must be a valid port", name)
+			}
+		}
+		if c.flagResidentProxyMark <= 0 {
+			return errors.New("-resident-proxy-mark must be > 0")
+		}
 	}
 
 	if c.flagDefaultEnvoyProxyConcurrency < 0 {

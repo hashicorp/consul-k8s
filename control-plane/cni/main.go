@@ -62,7 +62,32 @@ const (
 
 	// annotationDualStack stores if pod need to run in dualstack mode
 	annotationDualStack = "consul.hashicorp.com/dual-stack"
+
+	// keyResidentMeshStatus is set to "waiting" by the webhook for pods enrolled in the resident mesh
+	// and set to "complete" by this plugin once redirection rules are applied.
+	keyResidentMeshStatus = "consul.hashicorp.com/resident-mesh-status"
+
+	// annotationResidentRedirectConfig stores the residentRedirectConfig JSON written by the webhook.
+	annotationResidentRedirectConfig = "consul.hashicorp.com/resident-redirect-config"
+
+	// annotationResidentNetNS is written by this plugin with the pod network namespace path so that
+	// the node proxy can create sockets inside the pod network namespace.
+	annotationResidentNetNS = "consul.hashicorp.com/resident-netns"
 )
+
+// residentRedirectConfig is the webhook-provided part of nftables.ResidentConfig.
+type residentRedirectConfig struct {
+	InboundPort          int
+	OutboundPort         int
+	ProxyMark            uint32
+	ConsulDNSIP          string
+	ConsulDNSPort        int
+	ProbePorts           []string
+	ExcludeInboundPorts  []string
+	ExcludeOutboundPorts []string
+	ExcludeOutboundCIDRs []string
+	DualStack            bool
+}
 
 type Command struct {
 	// client is a kubernetes client
@@ -204,6 +229,13 @@ func (c *Command) cmdAdd(args *skel.CmdArgs) error {
 		pod, err := c.client.CoreV1().Pods(podNamespace).Get(ctx, podName, metav1.GetOptions{})
 		if err != nil {
 			return fmt.Errorf("error retrieving pod: %s", err)
+		}
+
+		if isResidentPod(*pod) {
+			if err := c.setupResident(ctx, *pod, args.Netns, logger); err != nil {
+				return err
+			}
+			return types.PrintResult(result, cfg.CNIVersion)
 		}
 
 		// Skip traffic redirection if the correct annotations are not on the pod.
@@ -431,6 +463,105 @@ func parseDualStackAnnotation(pod corev1.Pod, annotation string) (bool, error) {
 		return true, nil
 	}
 	return false, nil
+}
+
+// isResidentPod returns true if the webhook enrolled the pod in the resident mesh.
+func isResidentPod(pod corev1.Pod) bool {
+	if pod.Annotations[keyInjectStatus] == "" {
+		return false
+	}
+	_, ok := pod.Annotations[keyResidentMeshStatus]
+	return ok
+}
+
+// setupResident applies resident redirection rules in the pod network namespace and records the
+// network namespace path on the pod. Unlike the sidecar path, failing to record the annotations
+// is an error: the node proxy and the endpoints controller cannot serve the pod without them.
+func (c *Command) setupResident(ctx context.Context, pod corev1.Pod, netNS string, logger hclog.Logger) error {
+	anno, ok := pod.Annotations[annotationResidentRedirectConfig]
+	if !ok {
+		return fmt.Errorf("could not find %s annotation for %s pod", annotationResidentRedirectConfig, pod.Name)
+	}
+	var redirectCfg residentRedirectConfig
+	if err := json.Unmarshal([]byte(anno), &redirectCfg); err != nil {
+		return fmt.Errorf("could not unmarshal %s annotation for %s pod: %w", annotationResidentRedirectConfig, pod.Name, err)
+	}
+
+	residentCfg := nftables.ResidentConfig{
+		NetNS:                netNS,
+		ProxyMark:            redirectCfg.ProxyMark,
+		InboundPort:          redirectCfg.InboundPort,
+		OutboundPort:         redirectCfg.OutboundPort,
+		ConsulDNSIP:          redirectCfg.ConsulDNSIP,
+		ConsulDNSPort:        redirectCfg.ConsulDNSPort,
+		ProbePorts:           redirectCfg.ProbePorts,
+		ExcludeInboundPorts:  redirectCfg.ExcludeInboundPorts,
+		ExcludeOutboundPorts: redirectCfg.ExcludeOutboundPorts,
+		ExcludeOutboundCIDRs: redirectCfg.ExcludeOutboundCIDRs,
+		NftablesProvider:     c.nftablesProvider,
+	}
+	if len(redirectCfg.ProbePorts) > 0 {
+		nodeIP, err := c.nodeInternalIP(ctx, pod.Spec.NodeName, redirectCfg.DualStack)
+		if err != nil {
+			return err
+		}
+		residentCfg.NodeIP = nodeIP
+	}
+
+	if err := nftables.SetupResident(residentCfg, redirectCfg.DualStack); err != nil {
+		return fmt.Errorf("could not apply resident nftables rules: %w", err)
+	}
+
+	if err := c.updateResidentAnnotations(ctx, pod.Name, pod.Namespace, netNS); err != nil {
+		return fmt.Errorf("could not update resident annotations for %s pod: %w", pod.Name, err)
+	}
+	logger.Debug("resident traffic redirect rules applied", "pod", pod.Name, "netns", netNS)
+	return nil
+}
+
+// nodeInternalIP returns the node's InternalIP. pod.Status.HostIP is not reliable during CNI ADD
+// because the kubelet has not yet reported pod status.
+func (c *Command) nodeInternalIP(ctx context.Context, nodeName string, ipv6 bool) (string, error) {
+	node, err := c.client.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{})
+	if err != nil {
+		return "", fmt.Errorf("error retrieving node %q: %w", nodeName, err)
+	}
+	for _, addr := range node.Status.Addresses {
+		if addr.Type != corev1.NodeInternalIP {
+			continue
+		}
+		ip := net.ParseIP(addr.Address)
+		if ip == nil {
+			continue
+		}
+		if (ip.To4() == nil) == ipv6 {
+			return ip.String(), nil
+		}
+	}
+	return "", fmt.Errorf("node %q has no InternalIP address", nodeName)
+}
+
+// updateResidentAnnotations records the network namespace and marks resident redirection complete,
+// retrying on update conflicts.
+func (c *Command) updateResidentAnnotations(ctx context.Context, podName, namespace, netNS string) error {
+	var err error
+	for i := 0; i < 5; i++ {
+		var pod *corev1.Pod
+		pod, err = c.client.CoreV1().Pods(namespace).Get(ctx, podName, metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		if pod.Annotations == nil {
+			pod.Annotations = map[string]string{}
+		}
+		pod.Annotations[annotationResidentNetNS] = netNS
+		pod.Annotations[keyResidentMeshStatus] = complete
+		if _, err = c.client.CoreV1().Pods(namespace).Update(ctx, pod, metav1.UpdateOptions{}); err == nil {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return err
 }
 
 // updateTransparentProxyStatusAnnotation updates the transparent-proxy-status annotation. We use it as a simple inicator of

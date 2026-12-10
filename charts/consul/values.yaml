@@ -3237,6 +3237,122 @@ connectInject:
         # @type: string
         cpu: null
 
+# Configures the resident mesh (POC). When enabled, node-level proxies
+# (consul-resident-dataplane) replaces the consul-dataplane sidecar for pods that
+# opt in with the `consul.hashicorp.com/resident-mesh: "true"` pod annotation or
+# namespace label. Requires `connectInject.enabled` and `connectInject.cni.enabled`.
+residentMesh:
+  # If true, deploys controller-owned ResidentMesh node proxies and lets pods and
+  # namespaces opt into the resident mesh.
+  # @type: boolean
+  enabled: false
+
+  nodeProxy:
+    # Number of active-active proxy pods per eligible node (1–8).
+    # @type: integer
+    replicasPerNode: 2
+    rollout:
+      # Planned replacements preserve replicasPerNode - maxUnavailablePerNode available pods.
+      # @type: integer
+      maxUnavailablePerNode: 1
+      # @type: integer
+      maxSurgePerNode: 0
+      # @type: integer
+      maxNodesInParallel: 1
+      # @type: integer
+      minReadySeconds: 10
+      # @type: integer
+      drainDelaySeconds: 5
+      # @type: integer
+      progressDeadlineSeconds: 600
+    # Retries and outlier detection for connections from node proxies to the node-proxy
+    # replicas of a destination. Rendered into the ResidentMesh spec.upstreamResilience
+    # field, which validates the values; changing them rolls out the node proxies.
+    # Explicit ServiceRouter retries and upstream PassiveHealthCheck settings take precedence.
+    upstreamResilience:
+      retries:
+        # Retry a request on another replica when the connection to the chosen one fails.
+        # @type: boolean
+        enabled: true
+        # Retries after the first attempt (0–5). TCP upstreams get 1 + numRetries connect attempts.
+        # @type: integer
+        numRetries: 2
+        # Allowed: connect-failure, refused-stream, reset-before-request (the request has
+        # not reached the destination application, so it is never duplicated).
+        # @type: array<string>
+        retryOn:
+          - connect-failure
+          - refused-stream
+          - reset-before-request
+      outlierDetection:
+        # Eject a replica locally after consecutive connection failures, without waiting
+        # for Consul health checks.
+        # @type: boolean
+        enabled: true
+        # @type: integer
+        consecutiveLocalOriginFailures: 2
+        # @type: string
+        interval: 1s
+        # @type: string
+        baseEjectionTime: 10s
+        # Never eject more than this percentage of a destination's replicas.
+        # @type: integer
+        maxEjectionPercent: 50
+
+  # The consul-resident-dataplane image (includes Envoy).
+  # @type: string
+  image: ""
+
+  # Port of the node-level inbound listener on the node proxy's pod IP.
+  # @type: integer
+  inboundPort: 15006
+
+  # Port of the node proxy's transparent outbound listener in each pod network namespace.
+  # @type: integer
+  outboundPort: 15001
+
+  # SO_MARK the node proxy sets on its upstream sockets so they bypass redirection.
+  # @type: integer
+  proxyMark: 1337
+
+  # Port the node proxy serves Consul DNS on inside each resident pod network
+  # namespace. Pod DNS on 127.0.0.1:53 is redirected here when DNS redirection is enabled.
+  # @type: integer
+  consulDNSPort: 8600
+
+  # Host directory holding pod network namespaces (container runtime specific).
+  # @type: string
+  netnsHostDir: /var/run/netns
+
+  # Envoy admin port, bound on 127.0.0.1 in the node proxy's pod.
+  # @type: integer
+  envoyAdminPort: 19000
+
+  # Readiness port, bound on the node proxy's pod IP.
+  # @type: integer
+  readyPort: 21100
+
+  # Override the global log level for the node proxy.
+  # @type: string
+  logLevel: ""
+
+  # @type: map
+  resources:
+    requests:
+      memory: "100Mi"
+      cpu: "100m"
+    limits:
+      memory: "512Mi"
+
+  # @type: string
+  nodeSelector: null
+
+  # @type: string
+  tolerations: null
+
+  # @type: string
+  priorityClassName: ""
+
 # [Mesh Gateways](https://developer.hashicorp.com/consul/docs/east-west/mesh-gateway) enable Consul to work across Consul datacenters.
 meshGateway:
   # If [mesh gateways](https://developer.hashicorp.com/consul/docs/east-west/mesh-gateway) are enabled, a Deployment will be created that runs

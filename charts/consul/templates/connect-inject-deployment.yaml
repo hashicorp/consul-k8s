@@ -165,6 +165,13 @@ spec:
                 -default-enable-transparent-proxy=false \
                 {{- end }}
                 -enable-cni={{ .Values.connectInject.cni.enabled }} \
+                {{- if .Values.residentMesh.enabled }}
+                -enable-resident-mesh=true \
+                -resident-inbound-port={{ .Values.residentMesh.inboundPort }} \
+                -resident-outbound-port={{ .Values.residentMesh.outboundPort }} \
+                -resident-proxy-mark={{ .Values.residentMesh.proxyMark }} \
+                -resident-mesh-name={{ include "consul.residentMeshName" . }} \
+                {{- end }}
                 {{- if .Values.global.peering.enabled }}
                 -enable-peering=true \
                 {{- end }}

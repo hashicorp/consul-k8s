@@ -36,6 +36,11 @@ import (
 
 const dnsProxyName = "dns-proxy"
 
+const residentMeshName = "resident-mesh"
+
+// residentMeshProxyServiceAccount is the service account of the resident mesh node proxies.
+const residentMeshProxyServiceAccount = "resident-mesh-proxy"
+
 type Command struct {
 	UI cli.Ui
 
@@ -129,6 +134,8 @@ type Command struct {
 	once         sync.Once
 	help         string
 	flagDNSProxy bool
+
+	flagResidentMesh bool
 }
 
 func (c *Command) init() {
@@ -239,6 +246,8 @@ func (c *Command) init() {
 
 	c.flags.BoolVar(&c.flagDNSProxy, dnsProxyName, false,
 		"Toggle for configuring ACL login for the DNS proxy.")
+	c.flags.BoolVar(&c.flagResidentMesh, residentMeshName, false,
+		"Toggle for configuring ACL login for the resident mesh node proxy.")
 
 	c.k8s = &k8sflags.K8SFlags{}
 	c.consulFlags = &flags.ConsulFlags{}
@@ -731,6 +740,21 @@ func (c *Command) Run(args []string) int {
 		}
 
 		if err := c.createACLPolicyRoleAndBindingRule(dnsProxyName, dnsProxyRules, consulDC, primaryDC, localPolicy, primary, localComponentAuthMethodName, serviceAccountName, dynamicClient); err != nil {
+			c.log.Error(err.Error())
+			return 1
+		}
+	}
+
+	if c.flagResidentMesh {
+		serviceAccountName := c.withPrefix(residentMeshProxyServiceAccount)
+
+		residentMeshRules, err := c.residentMeshRules()
+		if err != nil {
+			c.log.Error("Error templating resident-mesh rules", "err", err)
+			return 1
+		}
+
+		if err := c.createACLPolicyRoleAndBindingRule(residentMeshName, residentMeshRules, consulDC, primaryDC, localPolicy, primary, localComponentAuthMethodName, serviceAccountName, dynamicClient); err != nil {
 			c.log.Error(err.Error())
 			return 1
 		}

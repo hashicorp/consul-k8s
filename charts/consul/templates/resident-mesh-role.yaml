@@ -1,0 +1,35 @@
+{{- if .Values.residentMesh.enabled }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "consul.residentMeshName" . }}
+  namespace: {{ .Release.Namespace }}
+rules:
+  - apiGroups: ["consul.hashicorp.com"]
+    resources: ["residentmeshes/status"]
+    resourceNames: [{{ include "consul.residentMeshName" . | quote }}]
+    verbs: ["update"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/eviction"]
+    verbs: ["create"]
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["create", "delete", "get", "list", "patch", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "consul.residentMeshName" . }}
+  namespace: {{ .Release.Namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ template "consul.fullname" . }}-connect-injector
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  kind: Role
+  name: {{ include "consul.residentMeshName" . }}
+  apiGroup: rbac.authorization.k8s.io
+{{- end }}

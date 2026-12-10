@@ -10,6 +10,7 @@ import (
 
 	"github.com/hashicorp/consul-server-connection-manager/discovery"
 	v1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
@@ -23,6 +24,7 @@ import (
 	aicontrollers "github.com/hashicorp/consul-k8s/control-plane/connect-inject/controllers/ai"
 	"github.com/hashicorp/consul-k8s/control-plane/connect-inject/controllers/endpoints"
 	"github.com/hashicorp/consul-k8s/control-plane/connect-inject/controllers/peering"
+	"github.com/hashicorp/consul-k8s/control-plane/connect-inject/controllers/residentmesh"
 	"github.com/hashicorp/consul-k8s/control-plane/connect-inject/lifecycle"
 	"github.com/hashicorp/consul-k8s/control-plane/connect-inject/metrics"
 	"github.com/hashicorp/consul-k8s/control-plane/connect-inject/webhook"
@@ -119,9 +121,25 @@ func (c *Command) configureControllers(ctx context.Context, mgr manager.Manager,
 		EnableTelemetryCollector:   c.flagEnableTelemetryCollector,
 		IsEnterpriseDistribution:   isEnterpriseDistribution,
 		Context:                    ctx,
+		Resident: endpoints.ResidentConfig{
+			Enabled:            c.flagEnableResidentMesh,
+			InboundPort:        c.flagResidentInboundPort,
+			OutboundPort:       c.flagResidentOutboundPort,
+			NodeProxyNamespace: c.flagReleaseNamespace,
+			ResidentMeshName:   c.flagResidentMeshName,
+		},
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", endpoints.Controller{})
 		return err
+	}
+
+	if c.flagEnableResidentMesh {
+		if err := (&residentmesh.Controller{
+			Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(),
+			Mesh: types.NamespacedName{Namespace: c.flagReleaseNamespace, Name: c.flagResidentMeshName},
+		}).SetupWithManager(mgr); err != nil {
+			return fmt.Errorf("unable to create ResidentMesh controller: %w", err)
+		}
 	}
 
 	// API Gateway Controllers
@@ -614,6 +632,10 @@ func (c *Command) configureControllers(ctx context.Context, mgr manager.Manager,
 		EnableCNI:                                 c.flagEnableCNI,
 		TProxyOverwriteProbes:                     c.flagTransparentProxyDefaultOverwriteProbes,
 		EnableConsulDNS:                           c.flagEnableConsulDNS,
+		EnableResidentMesh:                        c.flagEnableResidentMesh,
+		ResidentInboundPort:                       c.flagResidentInboundPort,
+		ResidentOutboundPort:                      c.flagResidentOutboundPort,
+		ResidentProxyMark:                         c.flagResidentProxyMark,
 		EnableOpenShift:                           c.flagEnableOpenShift,
 		Log:                                       ctrl.Log.WithName("handler").WithName("connect"),
 		LogLevel:                                  c.flagLogLevel,

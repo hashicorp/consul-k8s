@@ -503,3 +503,33 @@ func (c *Command) dnsProxyRules() (string, error) {
 	`
 	return c.renderRules(dnsProxyRulesTpl)
 }
+
+// residentMeshRules defines the ACL policy for the resident mesh node proxy. One
+// node proxy serves the xDS config of every resident workload on its node, so it
+// needs service:write on all services (the same permission each sidecar token
+// has for its own service), plus node/service/query read for Consul DNS.
+func (c *Command) residentMeshRules() (string, error) {
+	residentMeshRulesTpl := `
+{{- if .EnablePartitions }}
+partition "{{ .PartitionName }}" {
+{{- end }}
+  node_prefix "" {
+    policy = "read"
+  }
+  query_prefix "" {
+    policy = "read"
+  }
+{{- if .EnableNamespaces }}
+  namespace_prefix "" {
+{{- end }}
+    service_prefix "" {
+      policy = "write"
+    }
+{{- if .EnableNamespaces }}
+  }
+{{- end }}
+{{- if .EnablePartitions }}
+}
+{{- end }}`
+	return c.renderRules(residentMeshRulesTpl)
+}

@@ -215,6 +215,58 @@ const (
 	// AnnotationDualStack stores if pod need to run in dualstack mode.
 	AnnotationDualStack = "consul.hashicorp.com/dual-stack"
 
+	// KeyResidentMesh enables or disables the resident mesh (node-level proxy, no sidecar) for a pod.
+	// It can also be set as a label on a namespace to define the default for all pods in that
+	// namespace. The pod annotation takes precedence over the namespace label.
+	KeyResidentMesh = "consul.hashicorp.com/resident-mesh"
+
+	// LabelResidentMeshEnabled is the value of the KeyResidentMesh pod label set by the webhook on
+	// pods enrolled in the resident mesh. The node proxy selects pods by this label.
+	LabelResidentMeshEnabled = "enabled"
+
+	// KeyResidentMeshStatus is set to "waiting" by the webhook on pods enrolled in the resident mesh
+	// and set to "complete" by the CNI plugin once traffic redirection is applied.
+	KeyResidentMeshStatus = "consul.hashicorp.com/resident-mesh-status"
+
+	// AnnotationResidentRedirectConfig stores the resident traffic redirection configuration used by
+	// the CNI plugin.
+	AnnotationResidentRedirectConfig = "consul.hashicorp.com/resident-redirect-config"
+
+	// AnnotationResidentNetNS is written by the CNI plugin with the pod network namespace path.
+	AnnotationResidentNetNS = "consul.hashicorp.com/resident-netns"
+
+	// ResidentMeshStatusWaiting and ResidentMeshStatusComplete are the values of KeyResidentMeshStatus.
+	ResidentMeshStatusWaiting  = "waiting"
+	ResidentMeshStatusComplete = "complete"
+
+	// LabelResidentMeshName is set by the ResidentMesh controller on every node-proxy pod it manages,
+	// with the name of the owning ResidentMesh as its value.
+	LabelResidentMeshName = "consul.hashicorp.com/resident-mesh-name"
+
+	// LabelResidentMeshSlot is the replica slot ("0".."N-1") of a ResidentMesh node-proxy pod.
+	LabelResidentMeshSlot = "consul.hashicorp.com/resident-mesh-slot"
+
+	// LabelResidentMeshNodeHash is a hash of the node name of a ResidentMesh node-proxy
+	// pod, as 8 lowercase hex characters.
+	LabelResidentMeshNodeHash = "consul.hashicorp.com/resident-mesh-node-hash"
+
+	// LabelResidentMeshRevision is the template revision hash of a ResidentMesh node-proxy pod.
+	LabelResidentMeshRevision = "consul.hashicorp.com/resident-mesh-revision"
+
+	// AnnotationResidentMeshNode is the name of the node a ResidentMesh node-proxy pod is pinned to.
+	AnnotationResidentMeshNode = "consul.hashicorp.com/resident-mesh-node"
+
+	// EnvResidentMeshSlot passes the replica slot to the node-proxy container.
+	EnvResidentMeshSlot = "RESIDENT_MESH_SLOT"
+	// EnvResidentMeshDrainDelay passes the pre-drain delay to the node-proxy container.
+	EnvResidentMeshDrainDelay = "RESIDENT_MESH_DRAIN_DELAY"
+	// EnvResidentMeshUpstreamResilience passes the JSON of spec.upstreamResilience to the
+	// node-proxy container (consul-resident-dataplane -upstream-resilience).
+	EnvResidentMeshUpstreamResilience = "RESIDENT_MESH_UPSTREAM_RESILIENCE"
+	// FlagUpstreamResilience is the consul-resident-dataplane flag that would override
+	// EnvResidentMeshUpstreamResilience; templates must not set it.
+	FlagUpstreamResilience = "upstream-resilience"
+
 	// AnnotationOriginalPod is the value of the pod before being overwritten by the consul
 	// webhook/meshWebhook.
 	AnnotationOriginalPod = "consul.hashicorp.com/original-pod"

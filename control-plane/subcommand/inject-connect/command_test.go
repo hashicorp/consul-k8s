@@ -158,6 +158,22 @@ func TestRun_FlagValidation(t *testing.T) {
 			},
 			expErr: "-global-config-acl-token cannot be set together with -global-config-acl-token-secret-name/-global-config-acl-token-secret-key",
 		},
+		{
+			flags: []string{"-consul-k8s-image", "foo", "-consul-image", "foo", "-consul-dataplane-image", "consul-dataplane:1.14.0",
+				"-enable-resident-mesh"},
+			expErr: "-enable-cni must be set to 'true' if -enable-resident-mesh is set",
+		},
+		{
+			flags: []string{"-consul-k8s-image", "foo", "-consul-image", "foo", "-consul-dataplane-image", "consul-dataplane:1.14.0",
+				"-enable-resident-mesh", "-enable-cni"},
+			expErr: "-resident-mesh-name must be set if -enable-resident-mesh is set",
+		},
+		{
+			flags: []string{"-consul-k8s-image", "foo", "-consul-image", "foo", "-consul-dataplane-image", "consul-dataplane:1.14.0",
+				"-enable-resident-mesh", "-enable-cni", "-resident-mesh-name", "consul-resident-mesh",
+				"-resident-inbound-port", "0"},
+			expErr: "-resident-inbound-port",
+		},
 	}
 
 	for _, c := range cases {

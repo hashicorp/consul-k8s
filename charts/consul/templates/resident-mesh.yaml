@@ -1,0 +1,204 @@
+{{- if .Values.residentMesh.enabled }}
+{{- if not .Values.connectInject.enabled }}{{ fail "connectInject.enabled must be true if residentMesh.enabled is true" }}{{ end }}
+{{- if not .Values.connectInject.cni.enabled }}{{ fail "connectInject.cni.enabled must be true if residentMesh.enabled is true" }}{{ end }}
+{{- if not .Values.residentMesh.image }}{{ fail "residentMesh.image must be set if residentMesh.enabled is true" }}{{ end }}
+{{- $settings := .Values.residentMesh.nodeProxy }}
+{{- if or (lt (int $settings.replicasPerNode) 1) (gt (int $settings.replicasPerNode) 8) (lt (int $settings.rollout.maxUnavailablePerNode) 0) (gt (int $settings.rollout.maxUnavailablePerNode) (int $settings.replicasPerNode)) (lt (int $settings.rollout.maxSurgePerNode) 0) (gt (int $settings.rollout.maxSurgePerNode) 8) (eq (add $settings.rollout.maxUnavailablePerNode $settings.rollout.maxSurgePerNode) 0) }}
+{{- fail "ResidentMesh requires 1–8 replicas per node, a valid unavailable/surge budget, and a nonzero unavailable or surge allowance" }}
+{{- end }}
+apiVersion: consul.hashicorp.com/v1alpha1
+kind: ResidentMesh
+metadata:
+  name: {{ include "consul.residentMeshName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: {{ template "consul.name" . }}
+    chart: {{ template "consul.chart" . }}
+    heritage: {{ .Release.Service }}
+    release: {{ .Release.Name }}
+    component: resident-mesh
+    {{- if .Values.global.extraLabels }}
+      {{- toYaml .Values.global.extraLabels | nindent 4 }}
+    {{- end }}
+spec:
+  replicasPerNode: {{ $settings.replicasPerNode }}
+  rollout:
+    {{- toYaml $settings.rollout | nindent 4 }}
+  {{- with $settings.upstreamResilience }}
+  upstreamResilience:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  template:
+    metadata:
+      labels:
+        app: {{ template "consul.name" . }}
+        chart: {{ template "consul.chart" . }}
+        release: {{ .Release.Name }}
+        component: resident-mesh
+        {{- if .Values.global.extraLabels }}
+          {{- toYaml .Values.global.extraLabels | nindent 8 }}
+        {{- end }}
+      annotations:
+        "consul.hashicorp.com/connect-inject": "false"
+        "consul.hashicorp.com/mesh-inject": "false"
+    spec:
+      # The node proxy runs in its own pod network: other proxies dial its pod
+      # IP for inbound mesh traffic. It mounts the netns directory to bind
+      # per-workload listeners and local app connections inside resident pods.
+      hostNetwork: false
+      dnsPolicy: ClusterFirst
+      serviceAccountName: {{ template "consul.fullname" . }}-resident-mesh-proxy
+      {{- if .Values.residentMesh.priorityClassName }}
+      priorityClassName: {{ .Values.residentMesh.priorityClassName | quote }}
+      {{- end }}
+      {{- if .Values.residentMesh.nodeSelector }}
+      nodeSelector:
+        {{ tpl .Values.residentMesh.nodeSelector . | indent 8 | trim }}
+      {{- end }}
+      tolerations:
+      {{- if .Values.residentMesh.tolerations }}
+        {{ tpl .Values.residentMesh.tolerations . | indent 8 | trim }}
+      {{- else }}
+        - operator: Exists
+      {{- end }}
+      volumes:
+        - name: netns
+          hostPath:
+            path: {{ .Values.residentMesh.netnsHostDir }}
+            type: DirectoryOrCreate
+      {{- if .Values.global.tls.enabled }}
+      {{- if not (and .Values.externalServers.enabled .Values.externalServers.useSystemRoots) }}
+        - name: consul-ca-cert
+          secret:
+          {{- if .Values.global.tls.caCert.secretName }}
+            secretName: {{ .Values.global.tls.caCert.secretName }}
+          {{- else }}
+            secretName: {{ template "consul.fullname" . }}-ca-cert
+          {{- end }}
+            items:
+              - key: {{ default "tls.crt" .Values.global.tls.caCert.secretKey }}
+                path: tls.crt
+      {{- end }}
+      {{- end }}
+      containers:
+        - name: resident-node-proxy
+          image: {{ .Values.residentMesh.image | quote }}
+          securityContext:
+            # setns into pod network namespaces needs CAP_SYS_ADMIN, and
+            # SO_MARK / foreign-netns sockets need CAP_NET_ADMIN.
+            privileged: true
+            runAsUser: 0
+          volumeMounts:
+            # Mounted at the host path because Envoy opens the netns path the
+            # Consul server sends in each listener as-is.
+            - name: netns
+              mountPath: {{ .Values.residentMesh.netnsHostDir }}
+              mountPropagation: HostToContainer
+          {{- if .Values.global.tls.enabled }}
+          {{- if not (and .Values.externalServers.enabled .Values.externalServers.useSystemRoots) }}
+            - name: consul-ca-cert
+              mountPath: /consul/tls/ca
+              readOnly: true
+          {{- end }}
+          {{- end }}
+          env:
+            - name: NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            {{- if (and (not .Values.global.acls.manageSystemACLs) .Values.global.acls.bootstrapToken.secretName) }}
+            - name: CONSUL_STATIC_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.global.acls.bootstrapToken.secretName }}
+                  key: {{ .Values.global.acls.bootstrapToken.secretKey }}
+            {{- end }}
+          command:
+            - consul-resident-dataplane
+          args:
+            {{- if .Values.externalServers.enabled }}
+            - -addresses={{ .Values.externalServers.hosts | first }}
+            - -grpc-port={{ .Values.externalServers.grpcPort }}
+            {{- else }}
+            - -addresses={{ template "consul.fullname" . }}-server.{{ .Release.Namespace }}.svc
+            - -grpc-port=8502
+            {{- end }}
+            {{- if .Values.global.tls.enabled }}
+            {{- if not (and .Values.externalServers.enabled .Values.externalServers.useSystemRoots) }}
+            - -ca-certs=/consul/tls/ca/tls.crt
+            {{- end }}
+            {{- if and .Values.externalServers.enabled .Values.externalServers.tlsServerName }}
+            - -tls-server-name={{ .Values.externalServers.tlsServerName }}
+            {{- end }}
+            {{- else }}
+            - -tls-disabled
+            {{- end }}
+            {{- if .Values.global.acls.manageSystemACLs }}
+            - -credential-type=login
+            - -login-bearer-token-path=/var/run/secrets/kubernetes.io/serviceaccount/token
+            {{- if and .Values.global.federation.enabled .Values.global.federation.primaryDatacenter }}
+            - -login-auth-method={{ template "consul.globalComponentAuthMethodName" . }}
+            - -login-datacenter={{ .Values.global.federation.primaryDatacenter }}
+            {{- else }}
+            - -login-auth-method={{ template "consul.localComponentAuthMethodName" . }}
+            {{- end }}
+            - -login-meta=pod=$(NAMESPACE)/$(POD_NAME)
+            - -login-meta=component=resident-mesh
+            {{- if .Values.global.adminPartitions.enabled }}
+            - -login-partition={{ .Values.global.adminPartitions.name }}
+            {{- end }}
+            {{- else if .Values.global.acls.bootstrapToken.secretName }}
+            - -credential-type=static
+            - -static-token=$(CONSUL_STATIC_TOKEN)
+            {{- end }}
+            {{- if .Values.global.adminPartitions.enabled }}
+            - -partition={{ .Values.global.adminPartitions.name }}
+            {{- end }}
+            - -datacenter={{ .Values.global.datacenter }}
+            - -node-name=$(NODE_NAME)
+            - -envoy-admin-bind-address=127.0.0.1
+            - -envoy-admin-bind-port={{ .Values.residentMesh.envoyAdminPort }}
+            - -ready-bind-address=$(POD_IP)
+            - -ready-bind-port={{ .Values.residentMesh.readyPort }}
+            - -netns-dir={{ .Values.residentMesh.netnsHostDir }}
+            - -consul-dns-bind-port={{ .Values.residentMesh.consulDNSPort }}
+            - -proxy-mark={{ .Values.residentMesh.proxyMark }}
+            - -shutdown-drain-delay=$(RESIDENT_MESH_DRAIN_DELAY)
+            - -log-level={{ default .Values.global.logLevel .Values.residentMesh.logLevel }}
+            - -log-json={{ .Values.global.logJSON }}
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: {{ .Values.residentMesh.readyPort }}
+            failureThreshold: 3
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: {{ .Values.residentMesh.readyPort }}
+            failureThreshold: 3
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          {{- if .Values.residentMesh.resources }}
+          resources:
+            {{- toYaml .Values.residentMesh.resources | nindent 12 }}
+          {{- end }}
+{{- end }}
+
+{{- define "consul.residentMeshName" -}}
+{{ include "consul.fullname" . | trunc 49 | trimSuffix "-" }}-resident-mesh
+{{- end }}

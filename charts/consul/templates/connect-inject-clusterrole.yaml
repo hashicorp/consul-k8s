@@ -16,6 +16,14 @@ metadata:
     release: {{ .Release.Name }}
     component: connect-injector
 rules:
+{{- if .Values.residentMesh.enabled }}
+- apiGroups: ["consul.hashicorp.com"]
+  resources: ["residentmeshes"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["policy"]
+  resources: ["poddisruptionbudgets"]
+  verbs: ["list", "watch"]
+{{- end }}
 
 # ── Consul CRDs (config-entry controllers) ───────────────────────────────────
 - apiGroups:
