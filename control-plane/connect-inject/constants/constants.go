@@ -58,22 +58,33 @@ const (
 	// MetaKeyPodUID is the meta key name for Kubernetes pod uid used for the Consul services.
 	MetaKeyPodUID = "pod-uid"
 
-	// MetaKeyAmbientMesh marks a proxy registration as served by the node-level ambient proxy.
-	MetaKeyAmbientMesh = "ambient-mesh"
+	// MetaKeyResidentMesh marks a proxy registration as served by the node-level resident proxy.
+	MetaKeyResidentMesh = "resident-mesh"
 
-	// MetaKeyAmbientNode is the Kubernetes node whose ambient proxy serves the workload.
-	MetaKeyAmbientNode = "ambient-node"
+	// MetaKeyResidentNode is the Kubernetes node whose resident proxy serves the workload.
+	MetaKeyResidentNode = "resident-node"
 
-	// MetaKeyAmbientNetNS is the pod network namespace path the ambient proxy binds sockets in.
-	MetaKeyAmbientNetNS = "ambient-netns"
+	// MetaKeyResidentNetNS is the pod network namespace path the resident proxy binds sockets in.
+	MetaKeyResidentNetNS = "resident-netns"
 
-	// MetaKeyAmbientPodIP is the workload pod IP of an ambient proxy registration, whose address
+	// MetaKeyResidentPodIP is the workload pod IP of an resident proxy registration, whose address
 	// is the node proxy's IP.
-	MetaKeyAmbientPodIP = "ambient-pod-ip"
+	MetaKeyResidentPodIP = "resident-pod-ip"
 
-	// AmbientNodeProxyCheckName is the name of the health check that reflects the readiness of
-	// the node-level ambient proxy serving a workload.
-	AmbientNodeProxyCheckName = "Ambient Node Proxy"
+	// MetaKeyResidentWorkload is the UID of the workload pod of an resident proxy registration. Consul
+	// uses it to group the registrations of one workload served by several node-proxy replicas.
+	MetaKeyResidentWorkload = "resident-workload"
+
+	// MetaKeyResidentReplica is the replica slot of the ResidentMesh node-proxy pod an resident proxy
+	// registration points at. It is absent for the legacy DaemonSet node proxy.
+	MetaKeyResidentReplica = "resident-replica"
+
+	// MetaKeyResidentNodeProxyPod is the name of the node-proxy pod an resident proxy registration points at.
+	MetaKeyResidentNodeProxyPod = "resident-node-proxy-pod"
+
+	// ResidentNodeProxyCheckName is the name of the health check that reflects the readiness of
+	// the node-level resident proxy serving a workload.
+	ResidentNodeProxyCheckName = "Resident Node Proxy"
 
 	// DefaultGracefulPort is the default port that consul-dataplane uses for graceful shutdown.
 	DefaultGracefulPort = 20600

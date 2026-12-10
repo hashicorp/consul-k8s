@@ -15,54 +15,67 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	consulv1 "github.com/hashicorp/consul-k8s/control-plane/api/v1alpha1"
 	"github.com/hashicorp/consul-k8s/control-plane/connect-inject/constants"
 	"github.com/hashicorp/consul-k8s/control-plane/helper/test"
 )
 
-const ambientNetNS = "/var/run/netns/cni-1234"
+const residentNetNS = "/var/run/netns/cni-1234"
 
-func createAmbientPod(name, ip, status string) *corev1.Pod {
+func createResidentPod(name, ip, status string) *corev1.Pod {
 	pod := createServicePod(name, ip, true, true)
-	pod.Labels[constants.KeyAmbientMesh] = constants.LabelAmbientMeshEnabled
-	pod.Annotations[constants.KeyAmbientMeshStatus] = status
-	if status == constants.AmbientMeshStatusComplete {
-		pod.Annotations[constants.AnnotationAmbientNetNS] = ambientNetNS
+	pod.Labels[constants.KeyResidentMesh] = constants.LabelResidentMeshEnabled
+	pod.Annotations[constants.KeyResidentMeshStatus] = status
+	if status == constants.ResidentMeshStatusComplete {
+		pod.Annotations[constants.AnnotationResidentNetNS] = residentNetNS
 	}
 	pod.Annotations[constants.AnnotationPort] = "8080"
 	pod.Annotations[constants.AnnotationUpstreams] = "backend:1234"
 	return pod
 }
 
-const ambientNodeProxyIP = "10.244.1.9"
+const (
+	residentNodeProxyIP = "10.244.1.9"
+	residentMeshName    = "resident"
+	firstProxyID        = "pod1-web-sidecar-proxy~0-1234567890"
+)
 
-func createAmbientNodeProxyPod(node string, ready bool) *corev1.Pod {
+func createResidentNodeProxyPod(node string, ready bool) *corev1.Pod {
 	status := corev1.ConditionFalse
 	podIP := ""
 	if ready {
 		status = corev1.ConditionTrue
-		podIP = ambientNodeProxyIP
+		podIP = residentNodeProxyIP
 	}
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "consul-ambient-mesh-" + node,
+			Name:      "consul-resident-mesh-" + node,
 			Namespace: "consul",
-			Labels:    map[string]string{"app": "consul", "component": "ambient-mesh"},
+			Labels: map[string]string{
+				constants.LabelResidentMeshName:     residentMeshName,
+				constants.LabelResidentMeshSlot:     "0",
+				constants.LabelResidentMeshRevision: "1234567890",
+			},
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(
+				&metav1.ObjectMeta{Name: residentMeshName, UID: "resident-uid"},
+				consulv1.GroupVersion.WithKind(consulv1.ResidentMeshKind),
+			)},
 		},
 		Spec:   corev1.PodSpec{NodeName: node},
 		Status: corev1.PodStatus{PodIP: podIP, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: status}}},
 	}
 }
 
-func ambientTestObjects(podStatus string, nodeProxyReady bool) []runtime.Object {
+func residentTestObjects(podStatus string, nodeProxyReady bool) []runtime.Object {
 	ready := true
-	pod := createAmbientPod("pod1", "1.2.3.4", podStatus)
+	pod := createResidentPod("pod1", "1.2.3.4", podStatus)
 	slice := &discoveryv1.EndpointSlice{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "web",
@@ -85,13 +98,13 @@ func ambientTestObjects(podStatus string, nodeProxyReady bool) []runtime.Object 
 	}
 	return []runtime.Object{
 		pod, slice, svc,
-		createAmbientNodeProxyPod(nodeName, nodeProxyReady),
+		createResidentNodeProxyPod(nodeName, nodeProxyReady),
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default"}},
 		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: nodeName}},
 	}
 }
 
-func TestReconcile_AmbientPod(t *testing.T) {
+func TestReconcile_ResidentPod(t *testing.T) {
 	t.Parallel()
 
 	cases := map[string]struct {
@@ -105,27 +118,27 @@ func TestReconcile_AmbientPod(t *testing.T) {
 		expectNoProxy    bool
 	}{
 		"registers once CNI is complete": {
-			podStatus:        constants.AmbientMeshStatusComplete,
+			podStatus:        constants.ResidentMeshStatusComplete,
 			nodeProxyReady:   true,
 			expectRegistered: true,
 			expectProxyCheck: api.HealthPassing,
-			expectProxyAddr:  ambientNodeProxyIP,
+			expectProxyAddr:  residentNodeProxyIP,
 		},
 		"proxy is not registered at the app pod IP while the node proxy has no IP": {
-			podStatus:        constants.AmbientMeshStatusComplete,
+			podStatus:        constants.ResidentMeshStatusComplete,
 			nodeProxyReady:   false,
 			expectRegistered: true,
 			expectNoProxy:    true,
 		},
 		"proxy is deregistered when the node proxy loses its IP": {
-			podStatus:        constants.AmbientMeshStatusComplete,
+			podStatus:        constants.ResidentMeshStatusComplete,
 			nodeProxyReady:   true,
 			nodeProxyLosesIP: true,
 			expectRegistered: true,
 			expectNoProxy:    true,
 		},
 		"waits for CNI": {
-			podStatus:      constants.AmbientMeshStatusWaiting,
+			podStatus:      constants.ResidentMeshStatusWaiting,
 			nodeProxyReady: true,
 		},
 	}
@@ -134,7 +147,7 @@ func TestReconcile_AmbientPod(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			fakeClient := fake.NewClientBuilder().
 				WithScheme(endpointSliceTestScheme(t)).
-				WithRuntimeObjects(ambientTestObjects(c.podStatus, c.nodeProxyReady)...).
+				WithRuntimeObjects(residentTestObjects(c.podStatus, c.nodeProxyReady)...).
 				Build()
 			testClient := test.TestServerWithMockConnMgrWatcher(t, nil)
 			consulClient := testClient.APIClient
@@ -148,15 +161,15 @@ func TestReconcile_AmbientPod(t *testing.T) {
 				DenyK8sNamespacesSet:  mapset.NewSetWith(),
 				ReleaseName:           "consul",
 				ReleaseNamespace:      "consul",
-				// Sidecar tproxy settings must not leak into ambient registrations.
+				// Sidecar tproxy settings must not leak into resident registrations.
 				EnableTransparentProxy: true,
 				TProxyOverwriteProbes:  true,
-				Ambient: AmbientConfig{
+				Resident: ResidentConfig{
 					Enabled:            true,
 					InboundPort:        15006,
 					OutboundPort:       15001,
-					NodeProxySelector:  labels.SelectorFromSet(labels.Set{"app": "consul", "component": "ambient-mesh"}),
 					NodeProxyNamespace: "consul",
+					ResidentMeshName:   residentMeshName,
 				},
 			}
 
@@ -170,8 +183,8 @@ func TestReconcile_AmbientPod(t *testing.T) {
 				require.Len(t, proxies, 1)
 				var nodeProxy corev1.Pod
 				require.NoError(t, fakeClient.Get(context.Background(),
-					types.NamespacedName{Namespace: "consul", Name: "consul-ambient-mesh-" + nodeName}, &nodeProxy))
-				nodeProxy.Status = createAmbientNodeProxyPod(nodeName, false).Status
+					types.NamespacedName{Namespace: "consul", Name: "consul-resident-mesh-" + nodeName}, &nodeProxy))
+				nodeProxy.Status = createResidentNodeProxyPod(nodeName, false).Status
 				require.NoError(t, fakeClient.Status().Update(context.Background(), &nodeProxy))
 				resp, err = ep.Reconcile(context.Background(), req)
 				require.NoError(t, err)
@@ -190,7 +203,7 @@ func TestReconcile_AmbientPod(t *testing.T) {
 			require.Len(t, services, 1)
 			require.Equal(t, consulNodeName, services[0].Node)
 			require.Equal(t, 8080, services[0].ServicePort)
-			require.NotContains(t, services[0].ServiceMeta, constants.MetaKeyAmbientMesh)
+			require.NotContains(t, services[0].ServiceMeta, constants.MetaKeyResidentMesh)
 			require.Equal(t, api.ServiceAddress{Address: "10.96.0.20", Port: 80}, services[0].ServiceTaggedAddresses["virtual"])
 
 			if c.expectNoProxy {
@@ -200,13 +213,13 @@ func TestReconcile_AmbientPod(t *testing.T) {
 			require.Len(t, proxies, 1)
 			proxy := proxies[0]
 			require.Equal(t, consulNodeName, proxy.Node)
-			require.Equal(t, "pod1-web-sidecar-proxy", proxy.ServiceID)
+			require.Equal(t, firstProxyID, proxy.ServiceID)
 			require.Equal(t, c.expectProxyAddr, proxy.ServiceAddress)
 			require.Equal(t, 15006, proxy.ServicePort)
-			require.Equal(t, "true", proxy.ServiceMeta[constants.MetaKeyAmbientMesh])
-			require.Equal(t, nodeName, proxy.ServiceMeta[constants.MetaKeyAmbientNode])
-			require.Equal(t, ambientNetNS, proxy.ServiceMeta[constants.MetaKeyAmbientNetNS])
-			require.Equal(t, "1.2.3.4", proxy.ServiceMeta[constants.MetaKeyAmbientPodIP])
+			require.Equal(t, "true", proxy.ServiceMeta[constants.MetaKeyResidentMesh])
+			require.Equal(t, nodeName, proxy.ServiceMeta[constants.MetaKeyResidentNode])
+			require.Equal(t, residentNetNS, proxy.ServiceMeta[constants.MetaKeyResidentNetNS])
+			require.Equal(t, "1.2.3.4", proxy.ServiceMeta[constants.MetaKeyResidentPodIP])
 			require.Equal(t, api.ServiceAddress{Address: "10.96.0.20", Port: 80}, proxy.ServiceTaggedAddresses["virtual"])
 			require.Equal(t, api.ProxyModeTransparent, proxy.ServiceProxy.Mode)
 			require.Equal(t, 15001, proxy.ServiceProxy.TransparentProxy.OutboundListenerPort)
@@ -220,18 +233,83 @@ func TestReconcile_AmbientPod(t *testing.T) {
 			require.NoError(t, err)
 			var nodeProxyCheck *api.HealthCheck
 			for _, chk := range checks {
-				if chk.Name == constants.AmbientNodeProxyCheckName {
+				if chk.Name == constants.ResidentNodeProxyCheckName {
 					nodeProxyCheck = chk
 				}
 			}
 			require.NotNil(t, nodeProxyCheck)
-			require.Equal(t, "pod1-web-sidecar-proxy/ambient-node-proxy", nodeProxyCheck.CheckID)
+			require.Equal(t, firstProxyID+"/resident-node-proxy", nodeProxyCheck.CheckID)
 			require.Equal(t, c.expectProxyCheck, nodeProxyCheck.Status)
 		})
 	}
 }
 
-func TestReconcile_AmbientPodServiceAccount(t *testing.T) {
+func TestReconcile_ResidentReplicaLoss(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	objects := residentTestObjects(constants.ResidentMeshStatusComplete, true)
+	first := objects[3].(*corev1.Pod)
+	second := first.DeepCopy()
+	second.Name += "-second"
+	second.Labels[constants.LabelResidentMeshSlot] = "1"
+	second.Status.PodIP = "10.244.1.10"
+	fakeClient := fake.NewClientBuilder().WithScheme(endpointSliceTestScheme(t)).
+		WithRuntimeObjects(append(objects, second)...).Build()
+	testClient := test.TestServerWithMockConnMgrWatcher(t, nil)
+	r := &Controller{
+		Client:                fakeClient,
+		Log:                   logrtest.New(t),
+		ConsulClientConfig:    testClient.Cfg,
+		ConsulServerConnMgr:   testClient.Watcher,
+		AllowK8sNamespacesSet: mapset.NewSetWith("*"),
+		DenyK8sNamespacesSet:  mapset.NewSetWith(),
+		ReleaseName:           "consul",
+		ReleaseNamespace:      "consul",
+		Resident: ResidentConfig{
+			Enabled:            true,
+			InboundPort:        15006,
+			OutboundPort:       15001,
+			NodeProxyNamespace: "consul",
+			ResidentMeshName:   residentMeshName,
+		},
+	}
+	reconcile := func() {
+		t.Helper()
+		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "web"}})
+		require.NoError(t, err)
+	}
+	passing := func(service string) []string {
+		t.Helper()
+		entries, _, err := testClient.APIClient.Health().Service(service, "", true, nil)
+		require.NoError(t, err)
+		ids := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			ids = append(ids, entry.Service.ID)
+		}
+		return ids
+	}
+	const secondID = "pod1-web-sidecar-proxy~1-1234567890"
+	reconcile()
+	require.ElementsMatch(t, []string{firstProxyID, secondID}, passing("web-sidecar-proxy"))
+
+	require.NoError(t, fakeClient.Get(ctx, client.ObjectKeyFromObject(first), first))
+	first.Status.Conditions[0].Status = corev1.ConditionFalse
+	require.NoError(t, fakeClient.Status().Update(ctx, first))
+	reconcile()
+	require.Equal(t, []string{secondID}, passing("web-sidecar-proxy"))
+	require.Equal(t, []string{"pod1-web"}, passing("web"))
+
+	require.NoError(t, fakeClient.Delete(ctx, first))
+	reconcile()
+	proxies, _, err := testClient.APIClient.Catalog().Service("web-sidecar-proxy", "", nil)
+	require.NoError(t, err)
+	require.Len(t, proxies, 1)
+	require.Equal(t, secondID, proxies[0].ServiceID)
+	require.Equal(t, second.Status.PodIP, proxies[0].ServiceAddress)
+	require.Equal(t, []string{"pod1-web"}, passing("web"))
+}
+
+func TestReconcile_ResidentPodServiceAccount(t *testing.T) {
 	t.Parallel()
 
 	cases := map[string]struct {
@@ -254,7 +332,7 @@ func TestReconcile_AmbientPodServiceAccount(t *testing.T) {
 
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			objs := ambientTestObjects(constants.AmbientMeshStatusComplete, true)
+			objs := residentTestObjects(constants.ResidentMeshStatusComplete, true)
 			objs[0].(*corev1.Pod).Spec.ServiceAccountName = c.serviceAccount
 			fakeClient := fake.NewClientBuilder().WithScheme(endpointSliceTestScheme(t)).WithRuntimeObjects(objs...).Build()
 			testClient := test.TestServerWithMockConnMgrWatcher(t, func(cfg *testutil.TestServerConfig) {
@@ -272,12 +350,12 @@ func TestReconcile_AmbientPodServiceAccount(t *testing.T) {
 				DenyK8sNamespacesSet:  mapset.NewSetWith(),
 				ReleaseName:           "consul",
 				ReleaseNamespace:      "consul",
-				Ambient: AmbientConfig{
+				Resident: ResidentConfig{
 					Enabled:            true,
 					InboundPort:        15006,
 					OutboundPort:       15001,
-					NodeProxySelector:  labels.SelectorFromSet(labels.Set{"app": "consul", "component": "ambient-mesh"}),
 					NodeProxyNamespace: "consul",
+					ResidentMeshName:   residentMeshName,
 				},
 			}
 			req := ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "web"}}
@@ -310,11 +388,11 @@ func TestReconcile_AmbientPodServiceAccount(t *testing.T) {
 	}
 }
 
-func TestRequestsForAmbientNodeProxyPod(t *testing.T) {
+func TestRequestsForResidentNodeProxyPod(t *testing.T) {
 	t.Parallel()
 
-	objs := ambientTestObjects(constants.AmbientMeshStatusComplete, true)
-	otherNode := createAmbientPod("pod2", "1.2.3.5", constants.AmbientMeshStatusComplete)
+	objs := residentTestObjects(constants.ResidentMeshStatusComplete, true)
+	otherNode := createResidentPod("pod2", "1.2.3.5", constants.ResidentMeshStatusComplete)
 	otherNode.Spec.NodeName = "other-node"
 	objs = append(objs, otherNode)
 	fakeClient := fake.NewClientBuilder().WithScheme(endpointSliceTestScheme(t)).WithRuntimeObjects(objs...).Build()
@@ -322,17 +400,70 @@ func TestRequestsForAmbientNodeProxyPod(t *testing.T) {
 	ep := &Controller{
 		Client: fakeClient,
 		Log:    logrtest.New(t),
-		Ambient: AmbientConfig{
+		Resident: ResidentConfig{
 			Enabled:            true,
-			NodeProxySelector:  labels.SelectorFromSet(labels.Set{"component": "ambient-mesh"}),
 			NodeProxyNamespace: "consul",
+			ResidentMeshName:   residentMeshName,
 		},
 	}
 
-	reqs := ep.requestsForAmbientNodeProxyPod(context.Background(), createAmbientNodeProxyPod(nodeName, false))
+	reqs := ep.requestsForResidentNodeProxyPod(context.Background(), createResidentNodeProxyPod(nodeName, false))
 	require.Len(t, reqs, 1)
 	require.Equal(t, types.NamespacedName{Namespace: "default", Name: "web"}, reqs[0].NamespacedName)
 
-	// Pods that are not node proxies are ignored.
-	require.Empty(t, ep.requestsForAmbientNodeProxyPod(context.Background(), createServicePod("x", "1.1.1.1", false, false)))
+	unowned := createResidentNodeProxyPod(nodeName, true)
+	unowned.OwnerReferences = nil
+	require.Empty(t, ep.requestsForResidentNodeProxyPod(context.Background(), unowned),
+		"matching labels alone do not make a pod a ResidentMesh replica")
+}
+
+func TestCreateResidentServiceRegistrations_NativeMultiport(t *testing.T) {
+	t.Parallel()
+	objects := residentTestObjects(constants.ResidentMeshStatusComplete, true)
+	pod := objects[0].(*corev1.Pod)
+	pod.Spec.Containers = []corev1.Container{{Name: "app", Ports: []corev1.ContainerPort{
+		{Name: "http", ContainerPort: 8080},
+		{Name: "admin", ContainerPort: 9090},
+	}}}
+	pod.Annotations[constants.AnnotationPort] = "http,admin"
+	objects[2].(*corev1.Service).Spec.Ports = []corev1.ServicePort{
+		{Name: "admin", Port: 90, TargetPort: intstr.FromString("admin")},
+		{Name: "http", Port: 80, TargetPort: intstr.FromString("http")},
+	}
+	endpoints := corev1.Endpoints{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+		Subsets: []corev1.EndpointSubset{{Ports: []corev1.EndpointPort{
+			{Name: "http", Port: 8080},
+			{Name: "admin", Port: 9090},
+		}}},
+	}
+	r := &Controller{
+		Client:                   fake.NewClientBuilder().WithScheme(endpointSliceTestScheme(t)).WithRuntimeObjects(objects...).Build(),
+		Log:                      logrtest.New(t),
+		IsEnterpriseDistribution: true,
+		Resident: ResidentConfig{
+			Enabled:            true,
+			InboundPort:        15006,
+			OutboundPort:       15001,
+			NodeProxyNamespace: "consul",
+			ResidentMeshName:   residentMeshName,
+		},
+	}
+
+	service, proxies, err := r.createResidentServiceRegistrations(context.Background(), *pod, "1.2.3.4", endpoints, api.HealthPassing)
+	require.NoError(t, err)
+	ports := api.ServicePorts{{Name: "http", Port: 8080, Default: true}, {Name: "admin", Port: 9090}}
+	require.Equal(t, ports, service.Service.Ports)
+	require.Zero(t, service.Service.Port)
+	// The ClusterIP is registered with the Kubernetes port of the default Consul port, as for sidecars.
+	virtual := api.ServiceAddress{Address: "10.96.0.20", Port: 80}
+	require.Equal(t, virtual, service.Service.TaggedAddresses["virtual"])
+
+	require.Len(t, proxies, 1)
+	proxy := proxies[0].Service
+	require.Equal(t, ports, proxy.Ports)
+	require.Equal(t, 15006, proxy.Port, "every port is served by the node proxy's inbound listener")
+	require.Equal(t, residentNodeProxyIP, proxy.Address)
+	require.Zero(t, proxy.Proxy.LocalServicePort)
+	require.Equal(t, virtual, proxy.TaggedAddresses["virtual"])
 }

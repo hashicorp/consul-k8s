@@ -22,9 +22,9 @@ import (
 	"github.com/hashicorp/consul-k8s/control-plane/namespaces"
 )
 
-// ambientRedirectConfig is the JSON stored in constants.AnnotationAmbientRedirectConfig and consumed
-// by the CNI plugin. Field names must match the CNI plugin's ambientRedirectConfig.
-type ambientRedirectConfig struct {
+// residentRedirectConfig is the JSON stored in constants.AnnotationResidentRedirectConfig and consumed
+// by the CNI plugin. Field names must match the CNI plugin's residentRedirectConfig.
+type residentRedirectConfig struct {
 	InboundPort          uint32
 	OutboundPort         uint32
 	ProxyMark            uint32
@@ -37,15 +37,15 @@ type ambientRedirectConfig struct {
 	DualStack            bool
 }
 
-// ambientMeshRequested returns true if the pod opts into the ambient mesh, either via its own
+// residentMeshRequested returns true if the pod opts into the resident mesh, either via its own
 // annotation or via its namespace label.
-func (w *MeshWebhook) ambientMeshRequested(ns corev1.Namespace, pod corev1.Pod) (bool, error) {
-	return common.AmbientMeshEnabled(ns, pod, w.EnableAmbientMesh)
+func (w *MeshWebhook) residentMeshRequested(ns corev1.Namespace, pod corev1.Pod) (bool, error) {
+	return common.ResidentMeshEnabled(ns, pod, w.EnableResidentMesh)
 }
 
-// ambientShouldInject mirrors shouldInject for ambient pods. Opting into the ambient mesh implies
+// residentShouldInject mirrors shouldInject for resident pods. Opting into the resident mesh implies
 // injection, so RequireAnnotation does not apply, but an explicit connect-inject=false still wins.
-func (w *MeshWebhook) ambientShouldInject(pod corev1.Pod, namespace string) (bool, error) {
+func (w *MeshWebhook) residentShouldInject(pod corev1.Pod, namespace string) (bool, error) {
 	if kubeSystemNamespaces.Contains(namespace) || w.DenyK8sNamespacesSet.Contains(namespace) {
 		return false, nil
 	}
@@ -61,27 +61,27 @@ func (w *MeshWebhook) ambientShouldInject(pod corev1.Pod, namespace string) (boo
 	return true, nil
 }
 
-// handleAmbient mutates a pod enrolled in the ambient mesh. No init container or sidecar is added:
+// handleResident mutates a pod enrolled in the resident mesh. No init container or sidecar is added:
 // the CNI plugin redirects the pod's traffic to the node-level proxy and the endpoints controller
 // registers the pod's proxy with Consul.
-func (w *MeshWebhook) handleAmbient(ctx context.Context, req admission.Request, ns corev1.Namespace, pod corev1.Pod, origPodJson []byte) admission.Response {
+func (w *MeshWebhook) handleResident(ctx context.Context, req admission.Request, ns corev1.Namespace, pod corev1.Pod, origPodJson []byte) admission.Response {
 	// Only the CNI plugin may set the network namespace and only the webhook may set the status.
-	delete(pod.Annotations, constants.AnnotationAmbientNetNS)
-	delete(pod.Annotations, constants.KeyAmbientMeshStatus)
+	delete(pod.Annotations, constants.AnnotationResidentNetNS)
+	delete(pod.Annotations, constants.KeyResidentMeshStatus)
 
-	if shouldInject, err := w.ambientShouldInject(pod, req.Namespace); err != nil {
-		w.Log.Error(err, "error checking if should inject ambient pod", "request name", req.Name)
+	if shouldInject, err := w.residentShouldInject(pod, req.Namespace); err != nil {
+		w.Log.Error(err, "error checking if should inject resident pod", "request name", req.Name)
 		return admission.Errored(http.StatusInternalServerError, fmt.Errorf("error checking if should inject: %s", err))
 	} else if !shouldInject {
 		return admission.Allowed(fmt.Sprintf("%s %s does not require injection", pod.Kind, pod.Name))
 	}
 
-	if err := w.validateAmbientPod(pod); err != nil {
-		w.Log.Error(err, "unsupported ambient mesh pod", "request name", req.Name)
+	if err := w.validateResidentPod(pod); err != nil {
+		w.Log.Error(err, "unsupported resident mesh pod", "request name", req.Name)
 		return admission.Errored(http.StatusBadRequest, err)
 	}
 
-	w.Log.Info("received ambient mesh pod", "name", req.Name, "ns", req.Namespace)
+	w.Log.Info("received resident mesh pod", "name", req.Name, "ns", req.Namespace)
 
 	// Upstream env vars are kept so that explicit upstreams behave the same as with a sidecar.
 	containerEnvVars := w.containerEnvVars(pod)
@@ -92,7 +92,7 @@ func (w *MeshWebhook) handleAmbient(ctx context.Context, req admission.Request, 
 		pod.Spec.Containers[i].Env = append(pod.Spec.Containers[i].Env, containerEnvVars...)
 	}
 
-	dnsEnabled, err := ambientConsulDNSEnabled(ns, pod, w.EnableConsulDNS)
+	dnsEnabled, err := residentConsulDNSEnabled(ns, pod, w.EnableConsulDNS)
 	if err != nil {
 		w.Log.Error(err, "error determining if dns redirection is enabled", "request name", req.Name)
 		return admission.Errored(http.StatusBadRequest, fmt.Errorf("error determining if dns redirection is enabled: %s", err))
@@ -104,15 +104,15 @@ func (w *MeshWebhook) handleAmbient(ctx context.Context, req admission.Request, 
 		}
 	}
 
-	redirectCfg, err := w.ambientRedirectConfigJSON(pod, dnsEnabled)
+	redirectCfg, err := w.residentRedirectConfigJSON(pod, dnsEnabled)
 	if err != nil {
-		w.Log.Error(err, "error building ambient redirect config", "request name", req.Name)
-		return admission.Errored(http.StatusInternalServerError, fmt.Errorf("error building ambient redirect config: %s", err))
+		w.Log.Error(err, "error building resident redirect config", "request name", req.Name)
+		return admission.Errored(http.StatusInternalServerError, fmt.Errorf("error building resident redirect config: %s", err))
 	}
 
 	pod.Annotations[constants.KeyInjectStatus] = constants.Injected
-	pod.Annotations[constants.KeyAmbientMeshStatus] = constants.AmbientMeshStatusWaiting
-	pod.Annotations[constants.AnnotationAmbientRedirectConfig] = redirectCfg
+	pod.Annotations[constants.KeyResidentMeshStatus] = constants.ResidentMeshStatusWaiting
+	pod.Annotations[constants.AnnotationResidentRedirectConfig] = redirectCfg
 	if err := w.addDualStackAnnotation(&pod); err != nil {
 		return admission.Errored(http.StatusInternalServerError, fmt.Errorf("unable to set dual stack annotation to pod with error: %s", err))
 	}
@@ -125,7 +125,7 @@ func (w *MeshWebhook) handleAmbient(ctx context.Context, req admission.Request, 
 	}
 	pod.Labels[constants.KeyInjectStatus] = constants.Injected
 	pod.Labels[constants.KeyManagedBy] = constants.ManagedByValue
-	pod.Labels[constants.KeyAmbientMesh] = constants.LabelAmbientMeshEnabled
+	pod.Labels[constants.KeyResidentMesh] = constants.LabelResidentMeshEnabled
 
 	updatedPodJson, err := json.Marshal(pod)
 	if err != nil {
@@ -137,30 +137,36 @@ func (w *MeshWebhook) handleAmbient(ctx context.Context, req admission.Request, 
 	}
 
 	if w.EnableNamespaces {
-		if err := w.ensureAmbientConsulNamespace(req.Namespace); err != nil {
+		if err := w.ensureResidentConsulNamespace(req.Namespace); err != nil {
 			w.Log.Error(err, "error checking or creating namespace",
 				"ns", w.consulNamespace(req.Namespace), "request name", req.Name)
 			return admission.Errored(http.StatusInternalServerError, fmt.Errorf("error checking or creating namespace: %s", err))
 		}
 	}
 
-	return admission.Patched(fmt.Sprintf("valid ambient %s request", pod.Kind), patches...)
+	return admission.Patched(fmt.Sprintf("valid resident %s request", pod.Kind), patches...)
 }
 
-// validateAmbientPod rejects configurations the node-level proxy does not support in this POC.
-func (w *MeshWebhook) validateAmbientPod(pod corev1.Pod) error {
-	if len(w.annotatedServiceNames(pod)) > 1 {
-		return fmt.Errorf("multi-port pods are not supported in the ambient mesh")
+// validateResidentPod rejects configurations the node-level proxy does not support in this POC.
+func (w *MeshWebhook) validateResidentPod(pod corev1.Pod) error {
+	if hasMultipleConnectServices(pod) {
+		return fmt.Errorf("multiple services per pod (%s=a,b) are not supported in the resident mesh; "+
+			"register one service with several ports instead", constants.AnnotationService)
+	}
+	// Native multiport (one service with several named ports) is supported, subject to the same
+	// opt-out as sidecar pods.
+	if err := w.validateMultiportRegistration(pod); err != nil {
+		return err
 	}
 	if _, ok := pod.Annotations[constants.AnnotationAIRole]; ok {
-		return fmt.Errorf("%s pods are not supported in the ambient mesh", constants.AnnotationAIRole)
+		return fmt.Errorf("%s pods are not supported in the resident mesh", constants.AnnotationAIRole)
 	}
 	return nil
 }
 
-// ambientConsulDNSEnabled is consulDNSEnabled without the transparent proxy requirement: ambient
+// residentConsulDNSEnabled is consulDNSEnabled without the transparent proxy requirement: resident
 // pods always have their traffic redirected by the CNI plugin.
-func ambientConsulDNSEnabled(namespace corev1.Namespace, pod corev1.Pod, globalDNSEnabled bool) (bool, error) {
+func residentConsulDNSEnabled(namespace corev1.Namespace, pod corev1.Pod, globalDNSEnabled bool) (bool, error) {
 	if raw, ok := pod.Annotations[constants.KeyConsulDNS]; ok {
 		return strconv.ParseBool(raw)
 	}
@@ -170,15 +176,15 @@ func ambientConsulDNSEnabled(namespace corev1.Namespace, pod corev1.Pod, globalD
 	return globalDNSEnabled, nil
 }
 
-func (w *MeshWebhook) ambientRedirectConfigJSON(pod corev1.Pod, dnsEnabled bool) (string, error) {
-	probePorts, err := ambientProbePorts(pod)
+func (w *MeshWebhook) residentRedirectConfigJSON(pod corev1.Pod, dnsEnabled bool) (string, error) {
+	probePorts, err := residentProbePorts(pod)
 	if err != nil {
 		return "", err
 	}
-	cfg := ambientRedirectConfig{
-		InboundPort:          uint32(w.AmbientInboundPort),
-		OutboundPort:         uint32(w.AmbientOutboundPort),
-		ProxyMark:            uint32(w.AmbientProxyMark),
+	cfg := residentRedirectConfig{
+		InboundPort:          uint32(w.ResidentInboundPort),
+		OutboundPort:         uint32(w.ResidentOutboundPort),
+		ProxyMark:            uint32(w.ResidentProxyMark),
 		ProbePorts:           probePorts,
 		ExcludeInboundPorts:  splitCommaSeparatedItemsFromAnnotation(constants.AnnotationTProxyExcludeInboundPorts, pod),
 		ExcludeOutboundPorts: splitCommaSeparatedItemsFromAnnotation(constants.AnnotationTProxyExcludeOutboundPorts, pod),
@@ -192,14 +198,14 @@ func (w *MeshWebhook) ambientRedirectConfigJSON(pod corev1.Pod, dnsEnabled bool)
 	}
 	out, err := json.Marshal(&cfg)
 	if err != nil {
-		return "", fmt.Errorf("could not marshal ambient redirect config: %w", err)
+		return "", fmt.Errorf("could not marshal resident redirect config: %w", err)
 	}
 	return string(out), nil
 }
 
-// ambientProbePorts returns the ports used by kubelet HTTP/TCP/gRPC probes. Kubelet probes come
+// residentProbePorts returns the ports used by kubelet HTTP/TCP/gRPC probes. Kubelet probes come
 // from the node IP without mTLS, so the CNI plugin exempts them from inbound redirection.
-func ambientProbePorts(pod corev1.Pod) ([]string, error) {
+func residentProbePorts(pod corev1.Pod) ([]string, error) {
 	set := map[int32]struct{}{}
 	add := func(p intstr.IntOrString) error {
 		port, err := common.PortValue(pod, p.String())
@@ -238,7 +244,7 @@ func ambientProbePorts(pod corev1.Pod) ([]string, error) {
 	return ports, nil
 }
 
-func (w *MeshWebhook) ensureAmbientConsulNamespace(k8sNS string) error {
+func (w *MeshWebhook) ensureResidentConsulNamespace(k8sNS string) error {
 	serverState, err := w.ConsulServerConnMgr.State()
 	if err != nil {
 		return err

@@ -36,7 +36,10 @@ import (
 
 const dnsProxyName = "dns-proxy"
 
-const ambientMeshName = "ambient-mesh"
+const residentMeshName = "resident-mesh"
+
+// residentMeshProxyServiceAccount is the service account of the resident mesh node proxies.
+const residentMeshProxyServiceAccount = "resident-mesh-proxy"
 
 type Command struct {
 	UI cli.Ui
@@ -132,7 +135,7 @@ type Command struct {
 	help         string
 	flagDNSProxy bool
 
-	flagAmbientMesh bool
+	flagResidentMesh bool
 }
 
 func (c *Command) init() {
@@ -243,8 +246,8 @@ func (c *Command) init() {
 
 	c.flags.BoolVar(&c.flagDNSProxy, dnsProxyName, false,
 		"Toggle for configuring ACL login for the DNS proxy.")
-	c.flags.BoolVar(&c.flagAmbientMesh, ambientMeshName, false,
-		"Toggle for configuring ACL login for the ambient mesh node proxy.")
+	c.flags.BoolVar(&c.flagResidentMesh, residentMeshName, false,
+		"Toggle for configuring ACL login for the resident mesh node proxy.")
 
 	c.k8s = &k8sflags.K8SFlags{}
 	c.consulFlags = &flags.ConsulFlags{}
@@ -742,16 +745,16 @@ func (c *Command) Run(args []string) int {
 		}
 	}
 
-	if c.flagAmbientMesh {
-		serviceAccountName := c.withPrefix(ambientMeshName)
+	if c.flagResidentMesh {
+		serviceAccountName := c.withPrefix(residentMeshProxyServiceAccount)
 
-		ambientMeshRules, err := c.ambientMeshRules()
+		residentMeshRules, err := c.residentMeshRules()
 		if err != nil {
-			c.log.Error("Error templating ambient-mesh rules", "err", err)
+			c.log.Error("Error templating resident-mesh rules", "err", err)
 			return 1
 		}
 
-		if err := c.createACLPolicyRoleAndBindingRule(ambientMeshName, ambientMeshRules, consulDC, primaryDC, localPolicy, primary, localComponentAuthMethodName, serviceAccountName, dynamicClient); err != nil {
+		if err := c.createACLPolicyRoleAndBindingRule(residentMeshName, residentMeshRules, consulDC, primaryDC, localPolicy, primary, localComponentAuthMethodName, serviceAccountName, dynamicClient); err != nil {
 			c.log.Error(err.Error())
 			return 1
 		}

@@ -59,20 +59,20 @@ const (
 	// annotationDualStack stores if pod need to run in dualstack mode
 	annotationDualStack = "consul.hashicorp.com/dual-stack"
 
-	// keyAmbientMeshStatus is set to "waiting" by the webhook for pods enrolled in the ambient mesh
+	// keyResidentMeshStatus is set to "waiting" by the webhook for pods enrolled in the resident mesh
 	// and set to "complete" by this plugin once redirection rules are applied.
-	keyAmbientMeshStatus = "consul.hashicorp.com/ambient-mesh-status"
+	keyResidentMeshStatus = "consul.hashicorp.com/resident-mesh-status"
 
-	// annotationAmbientRedirectConfig stores the ambientRedirectConfig JSON written by the webhook.
-	annotationAmbientRedirectConfig = "consul.hashicorp.com/ambient-redirect-config"
+	// annotationResidentRedirectConfig stores the residentRedirectConfig JSON written by the webhook.
+	annotationResidentRedirectConfig = "consul.hashicorp.com/resident-redirect-config"
 
-	// annotationAmbientNetNS is written by this plugin with the pod network namespace path so that
+	// annotationResidentNetNS is written by this plugin with the pod network namespace path so that
 	// the node proxy can create sockets inside the pod network namespace.
-	annotationAmbientNetNS = "consul.hashicorp.com/ambient-netns"
+	annotationResidentNetNS = "consul.hashicorp.com/resident-netns"
 )
 
-// ambientRedirectConfig is the webhook-provided part of nftables.AmbientConfig.
-type ambientRedirectConfig struct {
+// residentRedirectConfig is the webhook-provided part of nftables.ResidentConfig.
+type residentRedirectConfig struct {
 	InboundPort          int
 	OutboundPort         int
 	ProxyMark            uint32
@@ -227,8 +227,8 @@ func (c *Command) cmdAdd(args *skel.CmdArgs) error {
 			return fmt.Errorf("error retrieving pod: %s", err)
 		}
 
-		if isAmbientPod(*pod) {
-			if err := c.setupAmbient(ctx, *pod, args.Netns, logger); err != nil {
+		if isResidentPod(*pod) {
+			if err := c.setupResident(ctx, *pod, args.Netns, logger); err != nil {
 				return err
 			}
 			return types.PrintResult(result, cfg.CNIVersion)
@@ -438,29 +438,29 @@ func parseDualStackAnnotation(pod corev1.Pod, annotation string) (bool, error) {
 	return false, nil
 }
 
-// isAmbientPod returns true if the webhook enrolled the pod in the ambient mesh.
-func isAmbientPod(pod corev1.Pod) bool {
+// isResidentPod returns true if the webhook enrolled the pod in the resident mesh.
+func isResidentPod(pod corev1.Pod) bool {
 	if pod.Annotations[keyInjectStatus] == "" {
 		return false
 	}
-	_, ok := pod.Annotations[keyAmbientMeshStatus]
+	_, ok := pod.Annotations[keyResidentMeshStatus]
 	return ok
 }
 
-// setupAmbient applies ambient redirection rules in the pod network namespace and records the
+// setupResident applies resident redirection rules in the pod network namespace and records the
 // network namespace path on the pod. Unlike the sidecar path, failing to record the annotations
 // is an error: the node proxy and the endpoints controller cannot serve the pod without them.
-func (c *Command) setupAmbient(ctx context.Context, pod corev1.Pod, netNS string, logger hclog.Logger) error {
-	anno, ok := pod.Annotations[annotationAmbientRedirectConfig]
+func (c *Command) setupResident(ctx context.Context, pod corev1.Pod, netNS string, logger hclog.Logger) error {
+	anno, ok := pod.Annotations[annotationResidentRedirectConfig]
 	if !ok {
-		return fmt.Errorf("could not find %s annotation for %s pod", annotationAmbientRedirectConfig, pod.Name)
+		return fmt.Errorf("could not find %s annotation for %s pod", annotationResidentRedirectConfig, pod.Name)
 	}
-	var redirectCfg ambientRedirectConfig
+	var redirectCfg residentRedirectConfig
 	if err := json.Unmarshal([]byte(anno), &redirectCfg); err != nil {
-		return fmt.Errorf("could not unmarshal %s annotation for %s pod: %w", annotationAmbientRedirectConfig, pod.Name, err)
+		return fmt.Errorf("could not unmarshal %s annotation for %s pod: %w", annotationResidentRedirectConfig, pod.Name, err)
 	}
 
-	ambientCfg := nftables.AmbientConfig{
+	residentCfg := nftables.ResidentConfig{
 		NetNS:                netNS,
 		ProxyMark:            redirectCfg.ProxyMark,
 		InboundPort:          redirectCfg.InboundPort,
@@ -478,17 +478,17 @@ func (c *Command) setupAmbient(ctx context.Context, pod corev1.Pod, netNS string
 		if err != nil {
 			return err
 		}
-		ambientCfg.NodeIP = nodeIP
+		residentCfg.NodeIP = nodeIP
 	}
 
-	if err := nftables.SetupAmbient(ambientCfg, redirectCfg.DualStack); err != nil {
-		return fmt.Errorf("could not apply ambient nftables rules: %w", err)
+	if err := nftables.SetupResident(residentCfg, redirectCfg.DualStack); err != nil {
+		return fmt.Errorf("could not apply resident nftables rules: %w", err)
 	}
 
-	if err := c.updateAmbientAnnotations(ctx, pod.Name, pod.Namespace, netNS); err != nil {
-		return fmt.Errorf("could not update ambient annotations for %s pod: %w", pod.Name, err)
+	if err := c.updateResidentAnnotations(ctx, pod.Name, pod.Namespace, netNS); err != nil {
+		return fmt.Errorf("could not update resident annotations for %s pod: %w", pod.Name, err)
 	}
-	logger.Debug("ambient traffic redirect rules applied", "pod", pod.Name, "netns", netNS)
+	logger.Debug("resident traffic redirect rules applied", "pod", pod.Name, "netns", netNS)
 	return nil
 }
 
@@ -514,9 +514,9 @@ func (c *Command) nodeInternalIP(ctx context.Context, nodeName string, ipv6 bool
 	return "", fmt.Errorf("node %q has no InternalIP address", nodeName)
 }
 
-// updateAmbientAnnotations records the network namespace and marks ambient redirection complete,
+// updateResidentAnnotations records the network namespace and marks resident redirection complete,
 // retrying on update conflicts.
-func (c *Command) updateAmbientAnnotations(ctx context.Context, podName, namespace, netNS string) error {
+func (c *Command) updateResidentAnnotations(ctx context.Context, podName, namespace, netNS string) error {
 	var err error
 	for i := 0; i < 5; i++ {
 		var pod *corev1.Pod
@@ -527,8 +527,8 @@ func (c *Command) updateAmbientAnnotations(ctx context.Context, podName, namespa
 		if pod.Annotations == nil {
 			pod.Annotations = map[string]string{}
 		}
-		pod.Annotations[annotationAmbientNetNS] = netNS
-		pod.Annotations[keyAmbientMeshStatus] = complete
+		pod.Annotations[annotationResidentNetNS] = netNS
+		pod.Annotations[keyResidentMeshStatus] = complete
 		if _, err = c.client.CoreV1().Pods(namespace).Update(ctx, pod, metav1.UpdateOptions{}); err == nil {
 			return nil
 		}

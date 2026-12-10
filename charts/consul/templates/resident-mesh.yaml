@@ -1,37 +1,40 @@
-{{- if .Values.ambientMesh.enabled }}
-{{- if not .Values.connectInject.enabled }}{{ fail "connectInject.enabled must be true if ambientMesh.enabled is true" }}{{ end }}
-{{- if not .Values.connectInject.cni.enabled }}{{ fail "connectInject.cni.enabled must be true if ambientMesh.enabled is true" }}{{ end }}
-{{- if not .Values.ambientMesh.image }}{{ fail "ambientMesh.image must be set if ambientMesh.enabled is true" }}{{ end }}
-apiVersion: apps/v1
-kind: DaemonSet
+{{- if .Values.residentMesh.enabled }}
+{{- if not .Values.connectInject.enabled }}{{ fail "connectInject.enabled must be true if residentMesh.enabled is true" }}{{ end }}
+{{- if not .Values.connectInject.cni.enabled }}{{ fail "connectInject.cni.enabled must be true if residentMesh.enabled is true" }}{{ end }}
+{{- if not .Values.residentMesh.image }}{{ fail "residentMesh.image must be set if residentMesh.enabled is true" }}{{ end }}
+{{- $settings := .Values.residentMesh.nodeProxy }}
+{{- if or (lt (int $settings.replicasPerNode) 1) (gt (int $settings.replicasPerNode) 8) (lt (int $settings.rollout.maxUnavailablePerNode) 0) (gt (int $settings.rollout.maxUnavailablePerNode) (int $settings.replicasPerNode)) (lt (int $settings.rollout.maxSurgePerNode) 0) (gt (int $settings.rollout.maxSurgePerNode) 8) (eq (add $settings.rollout.maxUnavailablePerNode $settings.rollout.maxSurgePerNode) 0) }}
+{{- fail "ResidentMesh requires 1–8 replicas per node, a valid unavailable/surge budget, and a nonzero unavailable or surge allowance" }}
+{{- end }}
+apiVersion: consul.hashicorp.com/v1alpha1
+kind: ResidentMesh
 metadata:
-  name: {{ template "consul.fullname" . }}-ambient-mesh
+  name: {{ include "consul.residentMeshName" . }}
   namespace: {{ .Release.Namespace }}
   labels:
     app: {{ template "consul.name" . }}
     chart: {{ template "consul.chart" . }}
     heritage: {{ .Release.Service }}
     release: {{ .Release.Name }}
-    component: ambient-mesh
+    component: resident-mesh
     {{- if .Values.global.extraLabels }}
       {{- toYaml .Values.global.extraLabels | nindent 4 }}
     {{- end }}
 spec:
-  selector:
-    matchLabels:
-      app: {{ template "consul.name" . }}
-      chart: {{ template "consul.chart" . }}
-      release: {{ .Release.Name }}
-      component: ambient-mesh
-  updateStrategy:
-    type: RollingUpdate
+  replicasPerNode: {{ $settings.replicasPerNode }}
+  rollout:
+    {{- toYaml $settings.rollout | nindent 4 }}
+  {{- with $settings.upstreamResilience }}
+  upstreamResilience:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   template:
     metadata:
       labels:
         app: {{ template "consul.name" . }}
         chart: {{ template "consul.chart" . }}
         release: {{ .Release.Name }}
-        component: ambient-mesh
+        component: resident-mesh
         {{- if .Values.global.extraLabels }}
           {{- toYaml .Values.global.extraLabels | nindent 8 }}
         {{- end }}
@@ -41,28 +44,27 @@ spec:
     spec:
       # The node proxy runs in its own pod network: other proxies dial its pod
       # IP for inbound mesh traffic. It mounts the netns directory to bind
-      # per-workload listeners and local app connections inside ambient pods.
+      # per-workload listeners and local app connections inside resident pods.
       hostNetwork: false
       dnsPolicy: ClusterFirst
-      terminationGracePeriodSeconds: 30
-      serviceAccountName: {{ template "consul.fullname" . }}-ambient-mesh
-      {{- if .Values.ambientMesh.priorityClassName }}
-      priorityClassName: {{ .Values.ambientMesh.priorityClassName | quote }}
+      serviceAccountName: {{ template "consul.fullname" . }}-resident-mesh-proxy
+      {{- if .Values.residentMesh.priorityClassName }}
+      priorityClassName: {{ .Values.residentMesh.priorityClassName | quote }}
       {{- end }}
-      {{- if .Values.ambientMesh.nodeSelector }}
+      {{- if .Values.residentMesh.nodeSelector }}
       nodeSelector:
-        {{ tpl .Values.ambientMesh.nodeSelector . | indent 8 | trim }}
+        {{ tpl .Values.residentMesh.nodeSelector . | indent 8 | trim }}
       {{- end }}
       tolerations:
-      {{- if .Values.ambientMesh.tolerations }}
-        {{ tpl .Values.ambientMesh.tolerations . | indent 8 | trim }}
+      {{- if .Values.residentMesh.tolerations }}
+        {{ tpl .Values.residentMesh.tolerations . | indent 8 | trim }}
       {{- else }}
         - operator: Exists
       {{- end }}
       volumes:
         - name: netns
           hostPath:
-            path: {{ .Values.ambientMesh.netnsHostDir }}
+            path: {{ .Values.residentMesh.netnsHostDir }}
             type: DirectoryOrCreate
       {{- if .Values.global.tls.enabled }}
       {{- if not (and .Values.externalServers.enabled .Values.externalServers.useSystemRoots) }}
@@ -79,8 +81,8 @@ spec:
       {{- end }}
       {{- end }}
       containers:
-        - name: ambient-node-proxy
-          image: {{ .Values.ambientMesh.image | quote }}
+        - name: resident-node-proxy
+          image: {{ .Values.residentMesh.image | quote }}
           securityContext:
             # setns into pod network namespaces needs CAP_SYS_ADMIN, and
             # SO_MARK / foreign-netns sockets need CAP_NET_ADMIN.
@@ -90,7 +92,7 @@ spec:
             # Mounted at the host path because Envoy opens the netns path the
             # Consul server sends in each listener as-is.
             - name: netns
-              mountPath: {{ .Values.ambientMesh.netnsHostDir }}
+              mountPath: {{ .Values.residentMesh.netnsHostDir }}
               mountPropagation: HostToContainer
           {{- if .Values.global.tls.enabled }}
           {{- if not (and .Values.externalServers.enabled .Values.externalServers.useSystemRoots) }}
@@ -124,7 +126,7 @@ spec:
                   key: {{ .Values.global.acls.bootstrapToken.secretKey }}
             {{- end }}
           command:
-            - consul-ambient-dataplane
+            - consul-resident-dataplane
           args:
             {{- if .Values.externalServers.enabled }}
             - -addresses={{ .Values.externalServers.hosts | first }}
@@ -153,7 +155,7 @@ spec:
             - -login-auth-method={{ template "consul.localComponentAuthMethodName" . }}
             {{- end }}
             - -login-meta=pod=$(NAMESPACE)/$(POD_NAME)
-            - -login-meta=component=ambient-mesh
+            - -login-meta=component=resident-mesh
             {{- if .Values.global.adminPartitions.enabled }}
             - -login-partition={{ .Values.global.adminPartitions.name }}
             {{- end }}
@@ -167,30 +169,36 @@ spec:
             - -datacenter={{ .Values.global.datacenter }}
             - -node-name=$(NODE_NAME)
             - -envoy-admin-bind-address=127.0.0.1
-            - -envoy-admin-bind-port={{ .Values.ambientMesh.envoyAdminPort }}
+            - -envoy-admin-bind-port={{ .Values.residentMesh.envoyAdminPort }}
             - -ready-bind-address=$(POD_IP)
-            - -ready-bind-port={{ .Values.ambientMesh.readyPort }}
-            - -netns-dir={{ .Values.ambientMesh.netnsHostDir }}
-            - -consul-dns-bind-port={{ .Values.ambientMesh.consulDNSPort }}
-            - -proxy-mark={{ .Values.ambientMesh.proxyMark }}
-            - -log-level={{ default .Values.global.logLevel .Values.ambientMesh.logLevel }}
+            - -ready-bind-port={{ .Values.residentMesh.readyPort }}
+            - -netns-dir={{ .Values.residentMesh.netnsHostDir }}
+            - -consul-dns-bind-port={{ .Values.residentMesh.consulDNSPort }}
+            - -proxy-mark={{ .Values.residentMesh.proxyMark }}
+            - -shutdown-drain-delay=$(RESIDENT_MESH_DRAIN_DELAY)
+            - -log-level={{ default .Values.global.logLevel .Values.residentMesh.logLevel }}
             - -log-json={{ .Values.global.logJSON }}
           readinessProbe:
             httpGet:
               path: /ready
-              port: {{ .Values.ambientMesh.readyPort }}
+              port: {{ .Values.residentMesh.readyPort }}
             failureThreshold: 3
             initialDelaySeconds: 5
             periodSeconds: 5
             timeoutSeconds: 3
           livenessProbe:
-            tcpSocket:
-              port: {{ .Values.ambientMesh.readyPort }}
+            httpGet:
+              path: /healthz
+              port: {{ .Values.residentMesh.readyPort }}
             failureThreshold: 3
             initialDelaySeconds: 30
             periodSeconds: 10
-          {{- if .Values.ambientMesh.resources }}
+          {{- if .Values.residentMesh.resources }}
           resources:
-            {{- toYaml .Values.ambientMesh.resources | nindent 12 }}
+            {{- toYaml .Values.residentMesh.resources | nindent 12 }}
           {{- end }}
+{{- end }}
+
+{{- define "consul.residentMeshName" -}}
+{{ include "consul.fullname" . | trunc 49 | trimSuffix "-" }}-resident-mesh
 {{- end }}

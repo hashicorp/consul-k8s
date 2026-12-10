@@ -20,7 +20,7 @@ rules:
   - watch
   - patch
   - update
-{{- if .Values.ambientMesh.enabled }}
+{{- if .Values.residentMesh.enabled }}
 - apiGroups: [""]
   resources:
   - nodes

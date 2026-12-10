@@ -26,7 +26,7 @@ import (
 	"github.com/hashicorp/consul-k8s/control-plane/consul"
 )
 
-func TestHandle_AmbientMesh(t *testing.T) {
+func TestHandle_ResidentMesh(t *testing.T) {
 	s := runtime.NewScheme()
 	s.AddKnownTypes(schema.GroupVersion{Group: "", Version: "v1"}, &corev1.Pod{})
 	decoder := admission.NewDecoder(s)
@@ -54,38 +54,57 @@ func TestHandle_AmbientMesh(t *testing.T) {
 	}
 
 	cases := map[string]struct {
-		nsLabels      map[string]string
-		pod           *corev1.Pod
-		featureOn     bool
-		expectAmbient bool
-		expectErr     string
+		nsLabels       map[string]string
+		pod            *corev1.Pod
+		featureOn      bool
+		expectResident bool
+		expectErr      string
+		// disableMultiport sets DisableMultiportRegistration.
+		disableMultiport bool
 	}{
 		"pod annotation opts in": {
-			pod:           appPod(map[string]string{constants.KeyAmbientMesh: "true"}),
-			featureOn:     true,
-			expectAmbient: true,
+			pod:            appPod(map[string]string{constants.KeyResidentMesh: "true"}),
+			featureOn:      true,
+			expectResident: true,
 		},
 		"namespace label opts in without connect-inject annotation": {
-			nsLabels:      map[string]string{constants.KeyAmbientMesh: "true"},
-			pod:           appPod(nil),
-			featureOn:     true,
-			expectAmbient: true,
+			nsLabels:       map[string]string{constants.KeyResidentMesh: "true"},
+			pod:            appPod(nil),
+			featureOn:      true,
+			expectResident: true,
 		},
-		"pod annotation opts out of ambient namespace": {
-			nsLabels:  map[string]string{constants.KeyAmbientMesh: "true"},
-			pod:       appPod(map[string]string{constants.KeyAmbientMesh: "false"}),
+		"pod annotation opts out of resident namespace": {
+			nsLabels:  map[string]string{constants.KeyResidentMesh: "true"},
+			pod:       appPod(map[string]string{constants.KeyResidentMesh: "false"}),
 			featureOn: true,
 		},
 		"feature disabled falls back to sidecar": {
-			pod: appPod(map[string]string{constants.KeyAmbientMesh: "true"}),
+			pod: appPod(map[string]string{constants.KeyResidentMesh: "true"}),
 		},
-		"multi-port pods are rejected": {
+		"multiple services per pod are rejected": {
 			pod: appPod(map[string]string{
-				constants.KeyAmbientMesh:    "true",
+				constants.KeyResidentMesh:   "true",
 				constants.AnnotationService: "web,web-admin",
 			}),
 			featureOn: true,
-			expectErr: "multi-port pods are not supported in the ambient mesh",
+			expectErr: "multiple services per pod",
+		},
+		"native multiport pods are accepted": {
+			pod: appPod(map[string]string{
+				constants.KeyResidentMesh: "true",
+				constants.AnnotationPort:  "http,admin",
+			}),
+			featureOn:      true,
+			expectResident: true,
+		},
+		"native multiport honours disabled multiport registration": {
+			pod: appPod(map[string]string{
+				constants.KeyResidentMesh: "true",
+				constants.AnnotationPort:  "http,admin",
+			}),
+			featureOn:        true,
+			disableMultiport: true,
+			expectErr:        "multi-port Consul service registration is disabled",
 		},
 	}
 
@@ -93,23 +112,24 @@ func TestHandle_AmbientMesh(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default", Labels: c.nsLabels}}
 			w := MeshWebhook{
-				Log:                   logrtest.New(t),
-				AllowK8sNamespacesSet: mapset.NewSetWith("*"),
-				DenyK8sNamespacesSet:  mapset.NewSet(),
-				RequireAnnotation:     true,
-				EnableAmbientMesh:     c.featureOn,
-				AmbientInboundPort:    15006,
-				AmbientOutboundPort:   15001,
-				AmbientProxyMark:      1337,
-				EnableConsulDNS:       true,
-				ReleaseNamespace:      "consul",
-				etcResolvFile:         etcResolv.Name(),
-				decoder:               decoder,
-				Clientset:             fake.NewSimpleClientset(ns),
+				Log:                          logrtest.New(t),
+				AllowK8sNamespacesSet:        mapset.NewSetWith("*"),
+				DenyK8sNamespacesSet:         mapset.NewSet(),
+				RequireAnnotation:            true,
+				EnableResidentMesh:           c.featureOn,
+				DisableMultiportRegistration: c.disableMultiport,
+				ResidentInboundPort:          15006,
+				ResidentOutboundPort:         15001,
+				ResidentProxyMark:            1337,
+				EnableConsulDNS:              true,
+				ReleaseNamespace:             "consul",
+				etcResolvFile:                etcResolv.Name(),
+				decoder:                      decoder,
+				Clientset:                    fake.NewSimpleClientset(ns),
 			}
 			// A user must not be able to pre-set CNI-owned keys.
 			c.pod.Annotations = withDefaults(c.pod.Annotations, map[string]string{
-				constants.AnnotationAmbientNetNS: "/proc/1/ns/net",
+				constants.AnnotationResidentNetNS: "/proc/1/ns/net",
 			})
 			raw, err := json.Marshal(c.pod)
 			require.NoError(t, err)
@@ -134,26 +154,26 @@ func TestHandle_AmbientMesh(t *testing.T) {
 			var out corev1.Pod
 			require.NoError(t, json.Unmarshal(patched, &out))
 
-			if !c.expectAmbient {
-				require.NotContains(t, out.Annotations, constants.KeyAmbientMeshStatus)
-				require.NotContains(t, out.Labels, constants.KeyAmbientMesh)
+			if !c.expectResident {
+				require.NotContains(t, out.Annotations, constants.KeyResidentMeshStatus)
+				require.NotContains(t, out.Labels, constants.KeyResidentMesh)
 				return
 			}
 
-			require.NotContains(t, out.Annotations, constants.AnnotationAmbientNetNS)
-			require.Len(t, out.Spec.Containers, 1, "ambient pods must not get a sidecar")
-			require.Empty(t, out.Spec.InitContainers, "ambient pods must not get an init container")
+			require.NotContains(t, out.Annotations, constants.AnnotationResidentNetNS)
+			require.Len(t, out.Spec.Containers, 1, "resident pods must not get a sidecar")
+			require.Empty(t, out.Spec.InitContainers, "resident pods must not get an init container")
 			require.Empty(t, out.Spec.Volumes)
 			require.Equal(t, constants.Injected, out.Annotations[constants.KeyInjectStatus])
-			require.Equal(t, constants.AmbientMeshStatusWaiting, out.Annotations[constants.KeyAmbientMeshStatus])
-			require.Equal(t, constants.LabelAmbientMeshEnabled, out.Labels[constants.KeyAmbientMesh])
+			require.Equal(t, constants.ResidentMeshStatusWaiting, out.Annotations[constants.KeyResidentMeshStatus])
+			require.Equal(t, constants.LabelResidentMeshEnabled, out.Labels[constants.KeyResidentMesh])
 			require.Equal(t, constants.Injected, out.Labels[constants.KeyInjectStatus])
 			require.NotContains(t, out.Annotations, constants.KeyTransparentProxyStatus)
 			require.NotContains(t, out.Annotations, constants.AnnotationRedirectTraffic)
 
-			var cfg ambientRedirectConfig
-			require.NoError(t, json.Unmarshal([]byte(out.Annotations[constants.AnnotationAmbientRedirectConfig]), &cfg))
-			require.Equal(t, ambientRedirectConfig{
+			var cfg residentRedirectConfig
+			require.NoError(t, json.Unmarshal([]byte(out.Annotations[constants.AnnotationResidentRedirectConfig]), &cfg))
+			require.Equal(t, residentRedirectConfig{
 				InboundPort:   15006,
 				OutboundPort:  15001,
 				ProxyMark:     1337,
@@ -168,7 +188,7 @@ func TestHandle_AmbientMesh(t *testing.T) {
 	}
 }
 
-func TestHandle_StripsAmbientKeysFromSidecarPods(t *testing.T) {
+func TestHandle_StripsResidentKeysFromSidecarPods(t *testing.T) {
 	s := runtime.NewScheme()
 	s.AddKnownTypes(schema.GroupVersion{Group: "", Version: "v1"}, &corev1.Pod{})
 	w := MeshWebhook{
@@ -183,10 +203,10 @@ func TestHandle_StripsAmbientKeysFromSidecarPods(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: "default",
 			Annotations: map[string]string{
-				constants.KeyAmbientMeshStatus:   constants.AmbientMeshStatusWaiting,
-				constants.AnnotationAmbientNetNS: "/proc/1/ns/net",
+				constants.KeyResidentMeshStatus:   constants.ResidentMeshStatusWaiting,
+				constants.AnnotationResidentNetNS: "/proc/1/ns/net",
 			},
-			Labels: map[string]string{constants.KeyAmbientMesh: constants.LabelAmbientMeshEnabled},
+			Labels: map[string]string{constants.KeyResidentMesh: constants.LabelResidentMeshEnabled},
 		},
 		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "web"}}},
 	}
@@ -206,9 +226,9 @@ func TestHandle_StripsAmbientKeysFromSidecarPods(t *testing.T) {
 	require.NoError(t, err)
 	var out corev1.Pod
 	require.NoError(t, json.Unmarshal(patched, &out))
-	require.NotContains(t, out.Annotations, constants.KeyAmbientMeshStatus)
-	require.NotContains(t, out.Annotations, constants.AnnotationAmbientNetNS)
-	require.NotContains(t, out.Labels, constants.KeyAmbientMesh)
+	require.NotContains(t, out.Annotations, constants.KeyResidentMeshStatus)
+	require.NotContains(t, out.Annotations, constants.AnnotationResidentNetNS)
+	require.NotContains(t, out.Labels, constants.KeyResidentMesh)
 }
 
 func withDefaults(m map[string]string, extra map[string]string) map[string]string {

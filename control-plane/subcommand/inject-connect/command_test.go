@@ -160,19 +160,19 @@ func TestRun_FlagValidation(t *testing.T) {
 		},
 		{
 			flags: []string{"-consul-k8s-image", "foo", "-consul-image", "foo", "-consul-dataplane-image", "consul-dataplane:1.14.0",
-				"-enable-ambient-mesh"},
-			expErr: "-enable-cni must be set to 'true' if -enable-ambient-mesh is set",
+				"-enable-resident-mesh"},
+			expErr: "-enable-cni must be set to 'true' if -enable-resident-mesh is set",
 		},
 		{
 			flags: []string{"-consul-k8s-image", "foo", "-consul-image", "foo", "-consul-dataplane-image", "consul-dataplane:1.14.0",
-				"-enable-ambient-mesh", "-enable-cni"},
-			expErr: "-ambient-node-proxy-selector must be set if -enable-ambient-mesh is set",
+				"-enable-resident-mesh", "-enable-cni"},
+			expErr: "-resident-mesh-name must be set if -enable-resident-mesh is set",
 		},
 		{
 			flags: []string{"-consul-k8s-image", "foo", "-consul-image", "foo", "-consul-dataplane-image", "consul-dataplane:1.14.0",
-				"-enable-ambient-mesh", "-enable-cni", "-ambient-node-proxy-selector", "app=consul,component=ambient-node-proxy",
-				"-ambient-inbound-port", "0"},
-			expErr: "-ambient-inbound-port",
+				"-enable-resident-mesh", "-enable-cni", "-resident-mesh-name", "consul-resident-mesh",
+				"-resident-inbound-port", "0"},
+			expErr: "-resident-inbound-port",
 		},
 	}
 

@@ -1399,7 +1399,7 @@ partition "default" {
 	}
 }
 
-func TestAmbientMeshRules(t *testing.T) {
+func TestResidentMeshRules(t *testing.T) {
 	cases := []struct {
 		EnableNamespaces bool
 		PartitionName    string
@@ -1443,7 +1443,7 @@ partition "part-1" {
 				consulFlags:          &flags.ConsulFlags{Partition: tt.PartitionName},
 				flagEnableNamespaces: tt.EnableNamespaces,
 			}
-			rules, err := cmd.ambientMeshRules()
+			rules, err := cmd.residentMeshRules()
 			require.NoError(t, err)
 			require.Equal(t, tt.Expected, rules)
 		})

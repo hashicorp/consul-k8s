@@ -165,12 +165,12 @@ spec:
                 -default-enable-transparent-proxy=false \
                 {{- end }}
                 -enable-cni={{ .Values.connectInject.cni.enabled }} \
-                {{- if .Values.ambientMesh.enabled }}
-                -enable-ambient-mesh=true \
-                -ambient-inbound-port={{ .Values.ambientMesh.inboundPort }} \
-                -ambient-outbound-port={{ .Values.ambientMesh.outboundPort }} \
-                -ambient-proxy-mark={{ .Values.ambientMesh.proxyMark }} \
-                -ambient-node-proxy-selector="app={{ template "consul.name" . }},component=ambient-mesh,release={{ .Release.Name }}" \
+                {{- if .Values.residentMesh.enabled }}
+                -enable-resident-mesh=true \
+                -resident-inbound-port={{ .Values.residentMesh.inboundPort }} \
+                -resident-outbound-port={{ .Values.residentMesh.outboundPort }} \
+                -resident-proxy-mark={{ .Values.residentMesh.proxyMark }} \
+                -resident-mesh-name={{ include "consul.residentMeshName" . }} \
                 {{- end }}
                 {{- if .Values.global.peering.enabled }}
                 -enable-peering=true \

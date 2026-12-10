@@ -1,20 +1,20 @@
-{{- if .Values.ambientMesh.enabled }}
+{{- if .Values.residentMesh.enabled }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: {{ template "consul.fullname" . }}-ambient-mesh
+  name: {{ template "consul.fullname" . }}-resident-mesh-proxy
   labels:
     app: {{ template "consul.name" . }}
     chart: {{ template "consul.chart" . }}
     heritage: {{ .Release.Service }}
     release: {{ .Release.Name }}
-    component: ambient-mesh
+    component: resident-mesh
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: {{ template "consul.fullname" . }}-ambient-mesh
+  name: {{ template "consul.fullname" . }}-resident-mesh-proxy
 subjects:
   - kind: ServiceAccount
-    name: {{ template "consul.fullname" . }}-ambient-mesh
+    name: {{ template "consul.fullname" . }}-resident-mesh-proxy
     namespace: {{ .Release.Namespace }}
 {{- end }}
