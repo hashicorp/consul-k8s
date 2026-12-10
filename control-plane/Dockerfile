@@ -58,8 +58,11 @@ COPY LICENSE /usr/share/doc/$PRODUCT_NAME/LICENSE.txt
 ENV BIN_NAME=${BIN_NAME}
 ENV VERSION=${VERSION}
 
-# Add --upgrade to ensure the latest security patches for iputils are applied
-RUN apk add --no-cache --upgrade ca-certificates libcap openssl su-exec iputils libc6-compat nftables zlib
+# First upgrade all packages already in the base image (e.g. busybox) to pick up the
+# latest security patches, then install the required packages (which are fetched at
+# their latest available versions).
+RUN apk upgrade --no-cache && \
+    apk add --no-cache ca-certificates libcap openssl su-exec iputils libc6-compat nftables zlib
 
 # Bundle the nft binary installed above with its shared libraries and loader. When enabled with
 # -install-nft-bundle (Helm: connectInject.cni.installNftBundle), install-cni copies it to the node so the CNI
@@ -128,8 +131,11 @@ COPY LICENSE /usr/share/doc/$PRODUCT_NAME/LICENSE.txt
 ENV BIN_NAME=${BIN_NAME}
 ENV VERSION=${PRODUCT_VERSION}
 
-# Add --upgrade to ensure the latest security patches for iputils are applied
-RUN apk add --no-cache --upgrade ca-certificates libcap openssl su-exec iputils gcompat libc6-compat libstdc++ nftables zlib
+# First upgrade all packages already in the base image (e.g. busybox) to pick up the
+# latest security patches, then install the required packages (which are fetched at
+# their latest available versions).
+RUN apk upgrade --no-cache && \
+    apk add --no-cache ca-certificates libcap openssl su-exec iputils gcompat libc6-compat libstdc++ nftables zlib
 
 # Bundle the nft binary installed above with its shared libraries and loader. When enabled with
 # -install-nft-bundle (Helm: connectInject.cni.installNftBundle), install-cni copies it to the node so the CNI
