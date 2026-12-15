@@ -2511,6 +2511,26 @@ connectInject:
   # to explicitly opt-out of injection.
   default: false
 
+  # Restricts the connect-injector to writing only the Secrets, ServiceAccounts
+  # and Services that Consul owns. The connect-injector ClusterRole grants these
+  # writes cluster-wide because API gateways, the peering acceptor, inference
+  # gateways and terminating gateways create objects in the namespace of their
+  # parent resource, and RBAC cannot narrow that further.
+  #
+  # When true, and the cluster serves admissionregistration.k8s.io/v1
+  # ValidatingAdmissionPolicy (Kubernetes 1.30+), the chart installs two
+  # ValidatingAdmissionPolicies and their bindings that deny the connect-injector
+  # ServiceAccount:
+  #   - creating, updating or deleting a Secret, ServiceAccount or Service unless
+  #     it carries a Consul ownership label (gateway.consul.hashicorp.com/managed,
+  #     consul.hashicorp.com/peering-token or consul.hashicorp.com/managed-by) or
+  #     an owner reference to a consul.hashicorp.com or gateway.networking.k8s.io
+  #     resource. An update must keep that marker.
+  #   - creating or updating a Secret of type kubernetes.io/service-account-token.
+  # Reads are not affected. On older clusters nothing is rendered.
+  # @type: boolean
+  restrictWritesToOwnedObjects: true
+
   # Controls whether one Consul service registration may contain multiple
   # named ports. When disabled, a multi-port workload must select exactly one
   # port with consul.hashicorp.com/connect-service-port.

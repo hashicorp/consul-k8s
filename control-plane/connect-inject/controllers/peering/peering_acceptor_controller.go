@@ -311,6 +311,12 @@ func (r *AcceptorController) createOrUpdateK8sSecret(ctx context.Context, accept
 		return err
 	}
 	if existingSecret != nil {
+		// Never overwrite a Secret that the acceptor did not create, for example
+		// when spec.peer.secret.name names an existing application Secret.
+		if !isPeeringTokenSecret(existingSecret) {
+			return fmt.Errorf("secret %s/%s already exists and is not a peering token secret managed by Consul (missing label %s=true)",
+				secretNamespace, secretName, constants.LabelPeeringToken)
+		}
 		if err := r.Client.Update(ctx, secret); err != nil {
 			return err
 		}
@@ -329,11 +335,24 @@ func (r *AcceptorController) deleteK8sSecret(ctx context.Context, name, namespac
 		return err
 	}
 	if existingSecret != nil {
-		if err := r.Client.Delete(ctx, existingSecret); err != nil {
+		// Only delete Secrets the acceptor created. Anything else that happens to
+		// have the configured name is left alone.
+		if !isPeeringTokenSecret(existingSecret) {
+			r.Log.Info("not deleting secret that is not a peering token secret managed by Consul", "name", name, "namespace", namespace)
+			return nil
+		}
+		uid := existingSecret.UID
+		if err := r.Client.Delete(ctx, existingSecret, client.Preconditions{UID: &uid}); err != nil && !k8serrors.IsNotFound(err) {
 			return err
 		}
 	}
 	return nil
+}
+
+// isPeeringTokenSecret reports whether secret carries the label the acceptor puts
+// on the peering token Secrets it creates.
+func isPeeringTokenSecret(secret *corev1.Secret) bool {
+	return secret.Labels[constants.LabelPeeringToken] == "true"
 }
 
 // SetupWithManager sets up the controller with the Manager.

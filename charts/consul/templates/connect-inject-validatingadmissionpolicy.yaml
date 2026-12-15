@@ -1,0 +1,121 @@
+{{- if or (and (ne (.Values.connectInject.enabled | toString) "-") .Values.connectInject.enabled) (and (eq (.Values.connectInject.enabled | toString) "-") .Values.global.enabled) }}
+{{- if .Values.connectInject.restrictWritesToOwnedObjects }}
+{{- if or (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy") (semverCompare ">=1.30-0" .Capabilities.KubeVersion.Version) }}
+{{- /*
+The connect-injector ClusterRole has to grant create, update and delete on
+Secrets, ServiceAccounts and Services cluster-wide: API gateways, the peering
+acceptor, inference gateways and terminating gateways create these objects in
+whatever namespace their parent resource lives in. RBAC cannot narrow that to
+the objects Consul owns, so this policy does it at admission time. It applies
+only to requests made by the connect-injector ServiceAccount.
+
+An object counts as owned by Consul when it carries one of the labels the
+controllers put on everything they create, or an owner reference to a Consul
+or Gateway API resource:
+  gateway.consul.hashicorp.com/managed=true   API gateway (api-gateway, api-gateway-custom gatekeeper)
+  consul.hashicorp.com/peering-token=true     peering acceptor token Secrets
+  consul.hashicorp.com/managed-by=consul-connect-inject   inference gateway
+  ownerReferences to consul.hashicorp.com/* or gateway.networking.k8s.io/*
+                                              terminating gateway, API gateway, inference gateway
+*/ -}}
+{{- $owned := `(has(%[1]s.metadata.labels) && (('gateway.consul.hashicorp.com/managed' in %[1]s.metadata.labels && %[1]s.metadata.labels['gateway.consul.hashicorp.com/managed'] == 'true') || ('consul.hashicorp.com/peering-token' in %[1]s.metadata.labels && %[1]s.metadata.labels['consul.hashicorp.com/peering-token'] == 'true') || ('consul.hashicorp.com/managed-by' in %[1]s.metadata.labels && %[1]s.metadata.labels['consul.hashicorp.com/managed-by'] == 'consul-connect-inject'))) || (has(%[1]s.metadata.ownerReferences) && %[1]s.metadata.ownerReferences.exists(r, r.apiVersion.startsWith('consul.hashicorp.com/') || r.apiVersion.startsWith('gateway.networking.k8s.io/')))` }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ template "consul.fullname" . }}-connect-injector-owned-objects
+  labels:
+    app: {{ template "consul.name" . }}
+    chart: {{ template "consul.chart" . }}
+    heritage: {{ .Release.Service }}
+    release: {{ .Release.Name }}
+    component: connect-injector
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: ["v1"]
+      operations: ["CREATE", "UPDATE", "DELETE"]
+      resources: ["secrets", "serviceaccounts", "services"]
+  matchConditions:
+  - name: connect-injector-service-account
+    expression: "request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:{{ template "consul.fullname" . }}-connect-injector'"
+  variables:
+  - name: oldOwned
+    expression: {{ printf "oldObject != null && (%s)" (printf $owned "oldObject") | quote }}
+  - name: newOwned
+    expression: {{ printf "object != null && (%s)" (printf $owned "object") | quote }}
+  validations:
+  - expression: "request.operation != 'CREATE' || variables.newOwned"
+    message: "the connect-injector may only create Secrets, ServiceAccounts and Services that carry a Consul ownership label or owner reference"
+    reason: Forbidden
+  - expression: "request.operation != 'UPDATE' || (variables.oldOwned && variables.newOwned)"
+    message: "the connect-injector may only update Secrets, ServiceAccounts and Services that Consul owns, and may not remove their ownership markers"
+    reason: Forbidden
+  - expression: "request.operation != 'DELETE' || variables.oldOwned"
+    message: "the connect-injector may only delete Secrets, ServiceAccounts and Services that Consul owns"
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ template "consul.fullname" . }}-connect-injector-owned-objects
+  labels:
+    app: {{ template "consul.name" . }}
+    chart: {{ template "consul.chart" . }}
+    heritage: {{ .Release.Service }}
+    release: {{ .Release.Name }}
+    component: connect-injector
+spec:
+  policyName: {{ template "consul.fullname" . }}-connect-injector-owned-objects
+  validationActions: [Deny]
+---
+{{- /*
+A Secret of type kubernetes.io/service-account-token makes the token controller
+issue a long-lived token for any ServiceAccount named in its annotation, which
+would let the connect-injector act as any ServiceAccount in the cluster. None of
+its controllers create such Secrets. This is a separate policy because the type
+field exists only on Secrets.
+*/}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ template "consul.fullname" . }}-connect-injector-no-token-secrets
+  labels:
+    app: {{ template "consul.name" . }}
+    chart: {{ template "consul.chart" . }}
+    heritage: {{ .Release.Service }}
+    release: {{ .Release.Name }}
+    component: connect-injector
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: ["v1"]
+      operations: ["CREATE", "UPDATE"]
+      resources: ["secrets"]
+  matchConditions:
+  - name: connect-injector-service-account
+    expression: "request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:{{ template "consul.fullname" . }}-connect-injector'"
+  validations:
+  - expression: "object.type != 'kubernetes.io/service-account-token'"
+    message: "the connect-injector may not create or update ServiceAccount token Secrets"
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ template "consul.fullname" . }}-connect-injector-no-token-secrets
+  labels:
+    app: {{ template "consul.name" . }}
+    chart: {{ template "consul.chart" . }}
+    heritage: {{ .Release.Service }}
+    release: {{ .Release.Name }}
+    component: connect-injector
+spec:
+  policyName: {{ template "consul.fullname" . }}-connect-injector-no-token-secrets
+  validationActions: [Deny]
+{{- end }}
+{{- end }}
+{{- end }}

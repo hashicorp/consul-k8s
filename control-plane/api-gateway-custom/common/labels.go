@@ -31,6 +31,16 @@ func LabelsForGateway(gateway *gwv1beta1.Gateway) map[string]string {
 	}
 }
 
+// IsManagedForGateway reports whether labels are the ones LabelsForGateway puts on
+// the objects the controllers create for the named Gateway. Use it before deleting
+// an object by the Gateway's name, so that an object which only shares that name,
+// such as a user's own Service or ServiceAccount, is never removed.
+func IsManagedForGateway(labels map[string]string, gateway types.NamespacedName) bool {
+	return labels[ManagedLabel] == "true" &&
+		labels[nameLabel] == gateway.Name &&
+		labels[namespaceLabel] == gateway.Namespace
+}
+
 func GatewayFromPod(pod *corev1.Pod) (types.NamespacedName, bool) {
 	if pod.Labels[ManagedLabel] == "true" {
 		return types.NamespacedName{

@@ -938,6 +938,10 @@ func (r *InferenceGatewayController) reconcileService(
 	if err != nil {
 		return fmt.Errorf("getting Service %q: %w", desired.Name, err)
 	}
+	// Never take over a Service that someone else created with the same name.
+	if !metav1.IsControlledBy(existing, igw) {
+		return fmt.Errorf("Service %s/%s is not owned by InferenceGateway %s", existing.Namespace, existing.Name, igw.Name)
+	}
 
 	patch := client.MergeFrom(existing.DeepCopy())
 	existing.Spec.Ports = desired.Spec.Ports

@@ -11,7 +11,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	corev1 "k8s.io/api/core/v1"
-	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -54,14 +53,7 @@ func (g *Gatekeeper) upsertService(ctx context.Context, gateway gwv1.Gateway, gc
 }
 
 func (g *Gatekeeper) deleteService(ctx context.Context, gwName types.NamespacedName) error {
-	if err := g.Client.Delete(ctx, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: gwName.Name, Namespace: gwName.Namespace}}); err != nil {
-		if k8serrors.IsNotFound(err) {
-			return nil
-		}
-		return err
-	}
-
-	return nil
+	return g.deleteIfManaged(ctx, gwName, &corev1.Service{})
 }
 
 func (g *Gatekeeper) service(gateway gwv1.Gateway, gcc v1alpha1.GatewayClassConfig) *corev1.Service {
