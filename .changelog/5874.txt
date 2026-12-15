@@ -1,0 +1,3 @@
+```release-note:security
+helm: scope the webhook-cert-manager ClusterRole's MutatingWebhookConfiguration and ValidatingWebhookConfiguration access to the chart's own `<fullname>-connect-injector` webhooks with `resourceNames`, and drop the unused `list` and `watch` verbs. The webhook-cert-manager can no longer read or patch other admission webhooks in the cluster.
+```
