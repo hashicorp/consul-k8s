@@ -1,0 +1,7 @@
+```release-note:security
+helm: add two ValidatingAdmissionPolicies (Kubernetes 1.30+, on by default via `connectInject.restrictWritesToOwnedObjects`) that limit the connect-injector's Secret, ServiceAccount and Service creates, updates and deletes to objects Consul owns, and block it from creating ServiceAccount token Secrets. The connect-injector can no longer overwrite or delete other workloads' Secrets, ServiceAccounts or Services, or mint tokens for arbitrary ServiceAccounts.
+```
+
+```release-note:bug
+control-plane: the API gateway controller now deletes a gateway's Service and ServiceAccount only when they carry that gateway's managed labels, the peering acceptor no longer overwrites or deletes a Secret that is not a Consul peering token Secret, and the inference gateway controller no longer updates a Service it does not own.
+```
