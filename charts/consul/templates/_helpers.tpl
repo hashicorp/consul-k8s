@@ -27,6 +27,17 @@ otherwise the clusters overwrite each other's auth methods.
 {{- end -}}
 
 {{/*
+Base name for the per-replica server LoadBalancer Services. Kubernetes Service
+names are limited to 63 characters, so the release fullname is truncated to
+leave room for the "-server-<ordinal>-lb" suffix while preserving the ordinal.
+The lb-advertise-addr-init container resolves each Service with this same base
+name, so truncation cannot desynchronize the Service name from the lookup.
+*/}}
+{{- define "consul.server.exposeServicePerReplica.serviceBaseName" -}}
+{{- include "consul.fullname" . | trunc 50 | trimSuffix "-" -}}
+{{- end -}}
+
+{{/*
 Auth method that Consul components use to issue a `consul login` for local tokens.
 */}}
 {{- define "consul.localComponentAuthMethodName" -}}
