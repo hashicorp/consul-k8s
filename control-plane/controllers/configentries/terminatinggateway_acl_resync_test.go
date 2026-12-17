@@ -5,7 +5,6 @@ package configentries
 
 import (
 	"context"
-	"encoding/base64"
 	"net"
 	"strings"
 	"testing"
@@ -57,15 +56,13 @@ func newACLResyncTestEnv(t *testing.T, manageSystemACLs bool, services ...string
 
 	_, _, caPEM, _, err := cert.GenerateCA("kubernetes")
 	require.NoError(t, err)
-	enc := base64.RawURLEncoding
-	unsignedJWT := enc.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`)) + "." + enc.EncodeToString([]byte(`{"sub":"test"}`)) + "."
 	_, _, err = testClient.APIClient.ACL().AuthMethodCreate(&capi.ACLAuthMethod{
 		Name: "consul-k8s-component-auth-method",
 		Type: "kubernetes",
 		Config: map[string]interface{}{
 			"Host":              "https://kubernetes.example.com",
 			"CACert":            caPEM,
-			"ServiceAccountJWT": unsignedJWT,
+			"ServiceAccountJWT": testServiceAccountJWT(),
 		},
 	}, nil)
 	require.NoError(t, err)

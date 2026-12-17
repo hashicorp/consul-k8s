@@ -4,16 +4,21 @@
 package installcni
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/hashicorp/consul-k8s/control-plane/cni/config"
+	"github.com/hashicorp/consul-k8s/control-plane/cni/nftlock"
 	"github.com/hashicorp/consul-k8s/control-plane/subcommand/common"
+	"github.com/hashicorp/go-hclog"
 	"github.com/hashicorp/serf/testutil/retry"
 	"github.com/mitchellh/cli"
 	"github.com/stretchr/testify/require"
@@ -30,6 +35,7 @@ func TestRun_FlagDefaults(t *testing.T) {
 	require.Equal(t, cmd.flagLogLevel, config.DefaultLogLevel)
 	require.Equal(t, cmd.flagLogJSON, defaultLogJSON)
 	require.Equal(t, cmd.flagMultus, config.DefaultMultus)
+	require.False(t, cmd.flagInstallNftBundle)
 }
 
 func TestRun_DirectoryWatcher(t *testing.T) {
@@ -357,6 +363,9 @@ func TestRun_SignalCleanup(t *testing.T) {
 			err = os.WriteFile(filepath.Join(sourceDir, config.DefaultPluginType), []byte("test-binary-content"), 0755)
 			require.NoError(t, err)
 
+			// Create source nft bundle for copying
+			writeTestNftBundle(t, filepath.Join(sourceDir, consulNftName), "test-nft-content")
+
 			// Create a CNI config file to test cleanup
 			configFile := filepath.Join(cfg.CNINetDir, "10-test.conflist")
 			configContent := `{
@@ -402,6 +411,7 @@ func TestRun_SignalCleanup(t *testing.T) {
 					"-kubeconfig", cfg.Kubeconfig,
 					"-installation-id", uid,
 					"-log-level", "info",
+					"-install-nft-bundle",
 				}
 				if tt.autorotateToken {
 					args = append(args, "-autorotate-token")
@@ -423,6 +433,15 @@ func TestRun_SignalCleanup(t *testing.T) {
 			content, err := os.ReadFile(cniBinaryPath)
 			require.NoError(t, err, "Should be able to read CNI binary file")
 			require.Equal(t, "test-binary-content", string(content), "CNI binary content should match")
+
+			marker, err := os.ReadFile(filepath.Join(cfg.CNIBinDir, consulCNIMarkerName))
+			require.NoError(t, err, "installation marker should exist before cleanup")
+			require.Equal(t, uid, string(marker))
+
+			nftBundlePath := filepath.Join(cfg.CNIBinDir, consulNftName)
+			nftContent, err := os.ReadFile(filepath.Join(nftBundlePath, "nft"))
+			require.NoError(t, err, "nft bundle should exist before cleanup")
+			require.Equal(t, "test-nft-content", string(nftContent), "nft bundle content should match")
 
 			_, err = os.Stat(kubeconfigPath)
 			require.NoError(t, err, "Kubeconfig should exist before cleanup")
@@ -462,6 +481,13 @@ func TestRun_SignalCleanup(t *testing.T) {
 			// Check CNI binary is removed
 			_, err = os.Stat(cniBinaryPath)
 			require.True(t, os.IsNotExist(err), "CNI binary should be removed after cleanup")
+			require.NoFileExists(t, filepath.Join(cfg.CNIBinDir, consulCNIMarkerName))
+
+			_, err = os.Lstat(nftBundlePath)
+			require.True(t, os.IsNotExist(err), "nft bundle should be removed after cleanup")
+			versions, err := filepath.Glob(filepath.Join(cfg.CNIBinDir, nftBundleVersionPrefix+"*"))
+			require.NoError(t, err)
+			require.Empty(t, versions, "nft bundle versions should be removed after cleanup")
 
 			// Check kubeconfig is removed
 			_, err = os.Stat(kubeconfigPath)
@@ -511,4 +537,204 @@ func replaceFile(srcFile, destFile string) error {
 		return fmt.Errorf("error copying %s file to %s: %v", filename, destDir, err)
 	}
 	return nil
+}
+
+func TestRun_NftBundleSyncErrorRetried(t *testing.T) {
+	binDir, netDir, sourceDir := t.TempDir(), t.TempDir(), t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(sourceDir, config.DefaultPluginType), []byte("bin"), 0o755))
+	bundle := filepath.Join(sourceDir, consulNftName)
+	writeTestNftBundle(t, bundle, "v1")
+	require.NoError(t, os.Symlink("nft", filepath.Join(bundle, "link")))
+
+	baseConfig, err := os.ReadFile("testdata/10-kindnet.conflist")
+	require.NoError(t, err)
+	configFile := filepath.Join(netDir, "10-kindnet.conflist")
+	require.NoError(t, os.WriteFile(configFile, baseConfig, 0o644))
+
+	initialInterval, maxInterval := nftBundleRetryInitialInterval, nftBundleRetryMaxInterval
+	nftBundleRetryInitialInterval, nftBundleRetryMaxInterval = 10*time.Millisecond, 50*time.Millisecond
+	t.Cleanup(func() { nftBundleRetryInitialInterval, nftBundleRetryMaxInterval = initialInterval, maxInterval })
+
+	cmd := &Command{UI: cli.NewMockUi(), logger: hclog.NewNullLogger(), sigCh: make(chan os.Signal, 1)}
+	code := make(chan int, 1)
+	go func() {
+		code <- cmd.Run([]string{
+			"-cni-bin-dir", binDir,
+			"-cni-net-dir", netDir,
+			"-bin-source-dir", sourceDir,
+			"-cni-token-path", sourceDir,
+			"-installation-id", "test",
+			"-install-nft-bundle",
+		})
+	}()
+
+	// The plugin is enabled although the bundle could not be installed.
+	require.Eventually(t, func() bool {
+		content, err := os.ReadFile(configFile)
+		return err == nil && strings.Contains(string(content), config.DefaultPluginType)
+	}, 5*time.Second, 50*time.Millisecond)
+	_, err = os.Lstat(filepath.Join(binDir, consulNftName))
+	require.ErrorIs(t, err, fs.ErrNotExist)
+
+	// The bundle is installed by a retry once the error is gone.
+	require.NoError(t, os.Remove(filepath.Join(bundle, "link")))
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(binDir, consulNftName, "nft"))
+		return err == nil
+	}, 5*time.Second, 50*time.Millisecond)
+
+	cmd.sigCh <- syscall.SIGTERM
+	select {
+	case c := <-code:
+		require.Equal(t, 0, c)
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return")
+	}
+}
+
+func TestCleanup_NftBundleRemovalError(t *testing.T) {
+	binDir, netDir := t.TempDir(), t.TempDir()
+	lockFile := filepath.Join(binDir, nftlock.FileName)
+	require.NoError(t, os.WriteFile(lockFile, nil, 0o644))
+	chmodForTest(t, lockFile, 0o000)
+
+	var logs bytes.Buffer
+	cmd := &Command{logger: hclog.New(&hclog.LoggerOptions{Output: &logs})}
+	cmd.cleanup(&config.CNIConfig{
+		Type:       config.DefaultPluginType,
+		CNIBinDir:  binDir,
+		CNINetDir:  netDir,
+		Kubeconfig: config.DefaultKubeconfig,
+	}, "")
+
+	require.Contains(t, logs.String(), "Unable to remove nft bundle")
+}
+
+func TestBinWatcher_Marker(t *testing.T) {
+	cases := map[string]struct {
+		marker     string
+		wantCopied bool
+	}{
+		// The container restarted within the same pod: there is no older pod to wait for.
+		"same pod":  {marker: "pod-a", wantCopied: true},
+		"other pod": {marker: "pod-b", wantCopied: false},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			binDir, sourceDir := t.TempDir(), t.TempDir()
+			src := filepath.Join(sourceDir, config.DefaultPluginType)
+			dest := filepath.Join(binDir, config.DefaultPluginType)
+			require.NoError(t, os.WriteFile(src, []byte("new"), 0o755))
+			require.NoError(t, os.WriteFile(dest, []byte("old"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(binDir, consulCNIMarkerName), []byte(c.marker), 0o644))
+
+			// Well below the grace period, so the binary is only copied when the wait is skipped.
+			ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+			defer cancel()
+			cmd := &Command{logger: hclog.NewNullLogger()}
+			require.NoError(t, cmd.binWatcher(ctx, src, binDir, config.DefaultPluginType, "pod-a"))
+
+			content, err := os.ReadFile(dest)
+			require.NoError(t, err)
+			if c.wantCopied {
+				require.Equal(t, "new", string(content))
+			} else {
+				require.Equal(t, "old", string(content))
+			}
+		})
+	}
+}
+
+func TestCopyFileWithName(t *testing.T) {
+	srcDir, destDir := t.TempDir(), t.TempDir()
+	src := filepath.Join(srcDir, "src")
+	require.NoError(t, os.WriteFile(src, []byte("new"), 0o644))
+	require.NoError(t, os.Chmod(src, 0o750))
+	require.NoError(t, os.Chmod(destDir, 0o777))
+	require.NoError(t, os.WriteFile(filepath.Join(destDir, "dest"), []byte("old content"), 0o644))
+	// A temp file left behind by an installer that was killed mid-copy.
+	require.NoError(t, os.WriteFile(filepath.Join(destDir, ".dest-tmp-123"), []byte("partial"), 0o600))
+
+	require.NoError(t, copyFileWithName(src, destDir, "dest"))
+	content, err := os.ReadFile(filepath.Join(destDir, "dest"))
+	require.NoError(t, err)
+	require.Equal(t, "new", string(content))
+	// The copy takes the source binary's mode, not the directory's.
+	info, err := os.Stat(filepath.Join(destDir, "dest"))
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o750), info.Mode().Perm())
+	_, err = os.Stat(filepath.Join(destDir, ".dest-tmp-123"))
+	require.ErrorIs(t, err, fs.ErrNotExist)
+
+	// A failed copy leaves the destination untouched and no temp file behind.
+	chmodForTest(t, src, 0o000)
+	require.Error(t, copyFileWithName(src, destDir, "dest"))
+	entries, err := os.ReadDir(destDir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	content, err = os.ReadFile(filepath.Join(destDir, "dest"))
+	require.NoError(t, err)
+	require.Equal(t, "new", string(content))
+}
+
+func TestRetryNftBundleSync_Cancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	cmd := &Command{logger: hclog.NewNullLogger(), flagInstallNftBundle: true, flagCNIBinSourceDir: t.TempDir()}
+	binDir := t.TempDir()
+	cmd.retryNftBundleSync(ctx, binDir)
+	_, err := os.Lstat(filepath.Join(binDir, consulNftName))
+	require.ErrorIs(t, err, fs.ErrNotExist)
+}
+
+func TestCopyCNIBinary_Errors(t *testing.T) {
+	binDir, sourceDir := t.TempDir(), t.TempDir()
+	src := filepath.Join(sourceDir, config.DefaultPluginType)
+	var logs bytes.Buffer
+	cmd := &Command{logger: hclog.New(&hclog.LoggerOptions{Output: &logs})}
+
+	require.Error(t, cmd.copyCNIBinary(src, binDir, config.DefaultPluginType, "pod-a"))
+
+	// Failing to write the marker only costs the grace period on the next container restart.
+	require.NoError(t, os.WriteFile(src, []byte("bin"), 0o755))
+	require.NoError(t, os.Mkdir(filepath.Join(binDir, consulCNIMarkerName), 0o755))
+	require.NoError(t, cmd.copyCNIBinary(src, binDir, config.DefaultPluginType, "pod-a"))
+	require.Contains(t, logs.String(), "Unable to write installation marker")
+}
+
+func TestCopyFileWithName_Errors(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "src")
+	require.NoError(t, os.WriteFile(src, []byte("new"), 0o644))
+
+	t.Run("rename", func(t *testing.T) {
+		destDir := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(destDir, "dest", "child"), 0o755))
+		require.Error(t, copyFileWithName(src, destDir, "dest"))
+		entries, err := os.ReadDir(destDir)
+		require.NoError(t, err)
+		require.Len(t, entries, 1)
+	})
+	t.Run("temp file", func(t *testing.T) {
+		destDir := t.TempDir()
+		chmodForTest(t, destDir, 0o200)
+		require.Error(t, copyFileWithName(src, destDir, "dest"))
+	})
+}
+
+func TestCleanup_MarkerRemovalError(t *testing.T) {
+	binDir, netDir := t.TempDir(), t.TempDir()
+	marker := filepath.Join(binDir, consulCNIMarkerName)
+	require.NoError(t, os.MkdirAll(filepath.Join(marker, "child"), 0o755))
+	chmodForTest(t, marker, 0o500)
+
+	var logs bytes.Buffer
+	cmd := &Command{logger: hclog.New(&hclog.LoggerOptions{Output: &logs})}
+	cmd.cleanup(&config.CNIConfig{
+		Type:       config.DefaultPluginType,
+		CNIBinDir:  binDir,
+		CNINetDir:  netDir,
+		Kubeconfig: config.DefaultKubeconfig,
+	}, "")
+
+	require.Contains(t, logs.String(), "Unable to remove file")
 }

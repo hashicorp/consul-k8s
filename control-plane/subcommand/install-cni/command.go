@@ -27,8 +27,13 @@ import (
 const (
 	defaultCNIBinSourceDir = "/bin"
 	consulCNIName          = "consul-cni" // Name of the plugin and binary. They must be the same as per the CNI spec.
+	consulNftName          = "consul-nft" // Bundled nft, installed with -install-nft-bundle for nodes without a usable nft.
 	defaultLogJSON         = false
 	gracePeriodTimeout     = 100 * time.Second
+	// consulCNIMarkerName is written next to consul-cni with the installation ID of the installer that copied
+	// it. The chart sets the installation ID to the pod UID, so a matching marker means that the installer
+	// container restarted within the same pod, rather than a new pod replacing an older one.
+	consulCNIMarkerName = ".consul-cni-installation-id"
 )
 
 // Command flags and structure.
@@ -56,6 +61,9 @@ type Command struct {
 	flagInstallationID string
 	// flagCNITokenPath is the path to the CNI token file for testing purposes.
 	flagCNITokenPath string
+	// flagInstallNftBundle is a boolean flag to install the bundled nft on the node. Only needed on nodes
+	// without a usable nft, such as GKE Container-Optimized OS.
+	flagInstallNftBundle bool
 
 	flagSet *flag.FlagSet
 
@@ -79,6 +87,8 @@ func (c *Command) init() {
 	c.flagSet.BoolVar(&c.flagMultus, "multus", config.DefaultMultus, "If the plugin is a multus plugin (default = false)")
 	c.flagSet.StringVar(&c.flagInstallationID, "installation-id", "", "Unique identifier for this installation instance (auto-generated if not provided)")
 	c.flagSet.StringVar(&c.flagCNITokenPath, "cni-token-path", "", "Path to the CNI token file for testing purposes.")
+	c.flagSet.BoolVar(&c.flagInstallNftBundle, "install-nft-bundle", false,
+		"Install the bundled nft on the node for nodes without a usable nft, such as GKE Container-Optimized OS (default = false)")
 
 	c.help = flags.Usage(help, c.flagSet)
 
@@ -152,6 +162,7 @@ func (c *Command) Run(args []string) int {
 		"cni_token_path:", cfg.CNITokenPath,
 		"cni_host_token_path", cfg.CNIHostTokenPath,
 		"autorotate_token:", cfg.AutorotateToken,
+		"install_nft_bundle", c.flagInstallNftBundle,
 	)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -161,9 +172,17 @@ func (c *Command) Run(args []string) int {
 	c.logger.Info("Copying consul-cni binary", "destination", cfg.CNIBinDir)
 	srcFile := filepath.Join(c.flagCNIBinSourceDir, consulCNIName)
 	// Watch for changes in the binary file and copy it to the destination when updates occur.
-	if err := c.binWatcher(ctx, srcFile, cfg.CNIBinDir, cfg.Type); err != nil {
+	if err := c.binWatcher(ctx, srcFile, cfg.CNIBinDir, cfg.Type, installationID); err != nil {
 		c.logger.Error("Binary watcher failed", "error", err)
 		return 1
+	}
+
+	// Install or remove the bundled nft depending on -install-nft-bundle. A failure must not stop the plugin
+	// from being enabled: pods created while it is disabled start without traffic redirection and stay that
+	// way. With the plugin enabled, pods on nodes that need the bundle fail to start until a retry installs it.
+	nftErr := c.syncNftBundle(cfg.CNIBinDir)
+	if nftErr != nil {
+		c.logger.Error("Unable to sync nft bundle, retrying in the background", "error", nftErr)
 	}
 
 	// Get the config file that is on the host.
@@ -241,6 +260,14 @@ func (c *Command) Run(args []string) int {
 		}
 	}()
 
+	if nftErr != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c.retryNftBundleSync(ctx, cfg.CNIBinDir)
+		}()
+	}
+
 	// Wait for either a shutdown signal or an error from watchers
 	var responseCode = 0
 	select {
@@ -260,7 +287,7 @@ func (c *Command) Run(args []string) int {
 
 // binWatcher watches for changes in the source CNI binary file and re-copies it to the destination when updates occur.
 // This is useful for scenarios where the CNI binary might be updated during runtime.
-func (c *Command) binWatcher(ctx context.Context, sourceBinPath, destBinDir, destBinName string) error {
+func (c *Command) binWatcher(ctx context.Context, sourceBinPath, destBinDir, destBinName, installationID string) error {
 	destBinWatcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		return fmt.Errorf("could not create sourceBinWatcher: %w", err)
@@ -270,11 +297,17 @@ func (c *Command) binWatcher(ctx context.Context, sourceBinPath, destBinDir, des
 	}()
 
 	destBinPath := filepath.Join(destBinDir, destBinName)
+	// There is no older pod to wait for when this pod copied the binary before its container restarted.
+	marker, err := os.ReadFile(filepath.Join(destBinDir, consulCNIMarkerName))
+	if err == nil && string(marker) == installationID {
+		c.logger.Info("Binary was copied by this pod before the container restarted, replacing it without waiting", "file", destBinPath)
+		return c.copyCNIBinary(sourceBinPath, destBinDir, destBinName, installationID)
+	}
 	c.logger.Info("Creating destBinWatcher for", "file", destBinPath)
 	for i := 1; i <= 5; i++ {
 		if _, err := os.Stat(destBinPath); err != nil && os.IsNotExist(err) {
 			// previous pod might have cleaned it up
-			err = copyFileWithName(sourceBinPath, destBinDir, destBinName)
+			err = c.copyCNIBinary(sourceBinPath, destBinDir, destBinName, installationID)
 			if err != nil {
 				return err
 			}
@@ -313,7 +346,7 @@ func (c *Command) binWatcher(ctx context.Context, sourceBinPath, destBinDir, des
 			// Handle Remove event that might indicate binary removal
 			if event.Op&(fsnotify.Remove) != 0 {
 				// Re-copy the binary file
-				if err := copyFileWithName(sourceBinPath, destBinDir, destBinName); err != nil {
+				if err := c.copyCNIBinary(sourceBinPath, destBinDir, destBinName, installationID); err != nil {
 					c.logger.Error("Failed to copy binary after update", "error", err)
 					return err
 				} else {
@@ -324,7 +357,7 @@ func (c *Command) binWatcher(ctx context.Context, sourceBinPath, destBinDir, des
 		case <-gracePeriodAlarm.C:
 			c.logger.Info("Grace period timeout reached, older pod may not have cleaned up binary, proceeding with copy")
 			// Copy the binary and proceed since older pod didn't clean up within grace period
-			if err := copyFileWithName(sourceBinPath, destBinDir, destBinName); err != nil {
+			if err := c.copyCNIBinary(sourceBinPath, destBinDir, destBinName, installationID); err != nil {
 				c.logger.Error("Failed to copy binary after grace period timeout", "error", err)
 				return err
 			} else {
@@ -355,6 +388,20 @@ func (c *Command) cleanup(cfg *config.CNIConfig, cfgFile string) {
 		if err != nil {
 			c.logger.Error("Unable to cleanup CNI Config: %w", err)
 		}
+	}
+
+	// Remove the nft bundle before the consul-cni binary: a new installer pod waits for consul-cni to be
+	// removed before it installs its own files, so removing the bundle afterwards could delete them. The
+	// removal waits for in-flight plugin invocations that are running the bundled nft.
+	c.logger.Info("Removing nft bundle", "dir", cfg.CNIBinDir)
+	if err = removeNftBundle(cfg.CNIBinDir); err != nil {
+		c.logger.Error("Unable to remove nft bundle", "error", err)
+	}
+
+	// Remove the marker before consul-cni: a new installer pod writes its own marker once consul-cni is removed.
+	markerPath := filepath.Join(cfg.CNIBinDir, consulCNIMarkerName)
+	if err = removeFile(markerPath); err != nil {
+		c.logger.Error("Unable to remove file", "file", markerPath, "error", err)
 	}
 
 	cniBinaryPath := filepath.Join(cfg.CNIBinDir, cfg.Type)
@@ -558,9 +605,22 @@ func (c *Command) tokenFileWatcher(ctx context.Context, sourceTokenPath, hostTok
 	}
 }
 
+// copyCNIBinary copies the consul-cni binary to destBinDir and records installationID in the marker next to it.
+func (c *Command) copyCNIBinary(sourceBinPath, destBinDir, destBinName, installationID string) error {
+	if err := copyFileWithName(sourceBinPath, destBinDir, destBinName); err != nil {
+		return err
+	}
+	// Without the marker, a restarted container waits for the grace period, as a new pod does.
+	if err := os.WriteFile(filepath.Join(destBinDir, consulCNIMarkerName), []byte(installationID), 0o644); err != nil {
+		c.logger.Warn("Unable to write installation marker", "dir", destBinDir, "error", err)
+	}
+	return nil
+}
+
 func copyFileWithName(srcFile, destDir, destFileName string) error {
 	// if destFile is not passed we use the srcFile basepath
-	if _, err := os.Stat(srcFile); os.IsNotExist(err) {
+	srcInfo, err := os.Stat(srcFile)
+	if err != nil {
 		return err
 	}
 	if destFileName == "" {
@@ -582,14 +642,29 @@ func copyFileWithName(srcFile, destDir, destFileName string) error {
 		return fmt.Errorf("cannot write to destination directory %s", destDir)
 	}
 
-	srcBytes, err := os.ReadFile(srcFile)
-	if err != nil {
-		return fmt.Errorf("could not read %s file", srcFile)
+	// Stream the file instead of reading it into memory, so that copying a large binary does not push the
+	// installer over its memory limit. Write it to a temp file and rename it into place, so that the plugin
+	// never runs a partially written binary.
+	tmpPrefix := "." + destFileName + "-tmp-"
+	// Remove temp files left behind by an installer that was killed mid-copy. Only the starting installer
+	// copies the binary, so none of these are in use.
+	stale, _ := filepath.Glob(filepath.Join(destDir, tmpPrefix+"*"))
+	for _, f := range stale {
+		_ = os.Remove(f)
 	}
-
-	err = os.WriteFile(filepath.Join(destDir, destFileName), srcBytes, info.Mode())
+	tmp, err := os.CreateTemp(destDir, tmpPrefix)
 	if err != nil {
-		return fmt.Errorf("error copying %s binary to %s", destFileName, destDir)
+		return fmt.Errorf("error copying %s binary to %s: %w", destFileName, destDir, err)
+	}
+	tmpPath := tmp.Name()
+	_ = tmp.Close()
+	if err := copyRegularFile(srcFile, tmpPath, srcInfo.Mode().Perm()); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("error copying %s binary to %s: %w", destFileName, destDir, err)
+	}
+	if err := os.Rename(tmpPath, filepath.Join(destDir, destFileName)); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("error copying %s binary to %s: %w", destFileName, destDir, err)
 	}
 	return nil
 }

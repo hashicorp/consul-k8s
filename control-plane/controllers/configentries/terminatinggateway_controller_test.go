@@ -5,7 +5,6 @@ package configentries
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -643,7 +642,7 @@ func newTGWACLTestEnv(t *testing.T) *tgwACLTestEnv {
 		Config: map[string]interface{}{
 			"Host":              "https://kubernetes.example.com",
 			"CACert":            caPEM,
-			"ServiceAccountJWT": testUnsignedJWT(),
+			"ServiceAccountJWT": testServiceAccountJWT(),
 		},
 	}, nil)
 	require.NoError(t, err)
@@ -686,12 +685,10 @@ func newTGWACLTestEnv(t *testing.T) *tgwACLTestEnv {
 	}
 }
 
-// testUnsignedJWT returns a syntactically valid, unsigned JWT for auth method
-// configuration in tests.
-func testUnsignedJWT() string {
-	enc := base64.RawURLEncoding
-	return enc.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`)) + "." +
-		enc.EncodeToString([]byte(`{"sub":"test"}`)) + "."
+// testServiceAccountJWT returns a JWT for auth method configuration in tests. It
+// must be signed: Consul rejects JWTs whose header uses "alg":"none".
+func testServiceAccountJWT() string {
+	return test.ServiceAccountJWTToken
 }
 
 func newTestTerminatingGateway(services ...string) *consulv1alpha1.TerminatingGateway {
