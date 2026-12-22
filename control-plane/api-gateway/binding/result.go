@@ -500,13 +500,36 @@ var (
 // An error set on any of its members corresponds to an error condition on the corresponding
 // status type.
 type gatewayValidationResult struct {
-	acceptedErr   error
-	programmedErr error
+	acceptedErr          error
+	invalidParametersErr error
+	programmedErr        error
 }
 
 // programmedCondition returns a condition for the Programmed status type.
 func (l gatewayValidationResult) programmedCondition(generation int64) metav1.Condition {
 	now := timeFunc()
+
+	if l.invalidParametersErr != nil {
+		return metav1.Condition{
+			Type:               "Programmed",
+			Status:             metav1.ConditionFalse,
+			Reason:             "InvalidParameters",
+			ObservedGeneration: generation,
+			Message:            l.invalidParametersErr.Error(),
+			LastTransitionTime: now,
+		}
+	}
+
+	if l.acceptedErr != nil {
+		return metav1.Condition{
+			Type:               "Programmed",
+			Status:             metav1.ConditionFalse,
+			Reason:             "Invalid",
+			ObservedGeneration: generation,
+			Message:            l.acceptedErr.Error(),
+			LastTransitionTime: now,
+		}
+	}
 
 	switch l.programmedErr {
 	case errGatewayPending_Pods, errGatewayPending_Consul:
@@ -555,6 +578,17 @@ func (l gatewayValidationResult) acceptedCondition(generation int64, listenersIn
 			Reason:             "Accepted",
 			ObservedGeneration: generation,
 			Message:            "gateway accepted",
+			LastTransitionTime: now,
+		}
+	}
+
+	if l.invalidParametersErr != nil {
+		return metav1.Condition{
+			Type:               "Accepted",
+			Status:             metav1.ConditionFalse,
+			Reason:             "InvalidParameters",
+			ObservedGeneration: generation,
+			Message:            l.invalidParametersErr.Error(),
 			LastTransitionTime: now,
 		}
 	}

@@ -69,11 +69,28 @@ func (g *Gatekeeper) deleteServiceAccount(ctx context.Context, gwName types.Name
 }
 
 func (g *Gatekeeper) serviceAccount(gateway gwv1.Gateway, config common.HelmConfig) *corev1.ServiceAccount {
+	labels := common.LabelsForGateway(&gateway)
+	var annotations map[string]string
+	if gateway.Spec.Infrastructure != nil {
+		for k, v := range gateway.Spec.Infrastructure.Labels {
+			if _, exists := labels[string(k)]; !exists {
+				labels[string(k)] = string(v)
+			}
+		}
+		if len(gateway.Spec.Infrastructure.Annotations) > 0 {
+			annotations = make(map[string]string, len(gateway.Spec.Infrastructure.Annotations))
+			for k, v := range gateway.Spec.Infrastructure.Annotations {
+				annotations[string(k)] = string(v)
+			}
+		}
+	}
+
 	return &corev1.ServiceAccount{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      gateway.Name,
-			Namespace: gateway.Namespace,
-			Labels:    common.LabelsForGateway(&gateway),
+			Name:        gateway.Name,
+			Namespace:   gateway.Namespace,
+			Labels:      labels,
+			Annotations: annotations,
 		},
 		ImagePullSecrets: config.ImagePullSecrets,
 	}

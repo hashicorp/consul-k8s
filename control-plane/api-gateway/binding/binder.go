@@ -70,6 +70,10 @@ type BinderConfig struct {
 
 	// Configuration from helm.
 	HelmConfig common.HelmConfig
+
+	// InvalidParametersErr is set when the Gateway specifies an invalid or non-existent
+	// infrastructure.parametersRef.
+	InvalidParametersErr error
 }
 
 // Binder is used for generating a Snapshot of all operations that should occur both
@@ -100,7 +104,7 @@ func NewBinder(config BinderConfig) *Binder {
 // our controller name, or if the GatewayClass it references doesn't exist.
 func (b *Binder) isGatewayDeleted() bool {
 	gatewayClassMismatch := b.config.GatewayClass == nil || b.config.ControllerName != string(b.config.GatewayClass.Spec.ControllerName)
-	isGatewayDeleted := isDeleted(&b.config.Gateway) || gatewayClassMismatch || b.config.GatewayClassConfig == nil
+	isGatewayDeleted := isDeleted(&b.config.Gateway) || gatewayClassMismatch || (b.config.GatewayClassConfig == nil && b.config.InvalidParametersErr == nil)
 	return isGatewayDeleted
 }
 
@@ -132,6 +136,15 @@ func (b *Binder) Snapshot() *Snapshot {
 	authFilters := b.config.Resources.GetExternalAuthFilters()
 	extProcFilters := b.config.Resources.GetExternalExtProcFilters()
 	if !isGatewayDeleted {
+		if b.config.InvalidParametersErr != nil {
+			gatewayValidation = validateGateway(b.config.Gateway, registrationPods, b.config.ConsulGateway, b.config.InvalidParametersErr)
+			for _, cond := range gatewayValidation.Conditions(b.config.Gateway.GetGeneration(), false) {
+				b.config.Gateway.Status.Conditions, _ = setCondition(b.config.Gateway.Status.Conditions, cond)
+			}
+			snapshot.Kubernetes.StatusUpdates.Add(&b.config.Gateway)
+			return snapshot
+		}
+
 		var updatedGwcc bool
 
 		gatewayClassConfig, updatedGwcc = serializeGatewayClassConfig(&b.config.Gateway, gatewayClassConfig)

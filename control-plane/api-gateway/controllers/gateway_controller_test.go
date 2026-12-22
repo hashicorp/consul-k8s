@@ -704,3 +704,153 @@ func TestTransformSecret(t *testing.T) {
 		})
 	}
 }
+
+func TestMergeGatewayClassConfig(t *testing.T) {
+	t.Parallel()
+
+	base := &v1alpha1.GatewayClassConfig{
+		Spec: v1alpha1.GatewayClassConfigSpec{
+			ServiceType:  (*corev1.ServiceType)(common.PointerTo("ClusterIP")),
+			NodeSelector: map[string]string{"disk": "ssd", "zone": "us-east-1a"},
+			DeploymentSpec: v1alpha1.DeploymentSpec{
+				DefaultInstances: common.PointerTo(int32(2)),
+			},
+			Metrics: v1alpha1.MetricsSpec{
+				Port: common.PointerTo(int32(9090)),
+			},
+		},
+	}
+
+	override := &v1alpha1.GatewayClassConfig{
+		Spec: v1alpha1.GatewayClassConfigSpec{
+			ServiceType:  (*corev1.ServiceType)(common.PointerTo("LoadBalancer")),
+			NodeSelector: map[string]string{"zone": "us-east-1b", "role": "gateway"},
+			DeploymentSpec: v1alpha1.DeploymentSpec{
+				DefaultInstances: common.PointerTo(int32(5)),
+			},
+			Metrics: v1alpha1.MetricsSpec{
+				Port: common.PointerTo(int32(9191)),
+			},
+		},
+	}
+
+	merged := mergeGatewayClassConfig(base, override)
+	require.NotNil(t, merged)
+	require.Equal(t, corev1.ServiceType("LoadBalancer"), *merged.Spec.ServiceType)
+	require.Equal(t, int32(5), *merged.Spec.DeploymentSpec.DefaultInstances)
+	require.Equal(t, int32(9191), *merged.Spec.Metrics.Port)
+	require.Equal(t, "ssd", merged.Spec.NodeSelector["disk"])
+	require.Equal(t, "us-east-1b", merged.Spec.NodeSelector["zone"])
+	require.Equal(t, "gateway", merged.Spec.NodeSelector["role"])
+}
+
+func TestGetEffectiveGatewayClassConfig(t *testing.T) {
+	t.Parallel()
+
+	s := runtime.NewScheme()
+	require.NoError(t, clientgoscheme.AddToScheme(s))
+	require.NoError(t, gwv1.Install(s))
+	require.NoError(t, v1alpha1.AddToScheme(s))
+
+	classConfig := &v1alpha1.GatewayClassConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: "default-class-config"},
+		Spec: v1alpha1.GatewayClassConfigSpec{
+			ServiceType: (*corev1.ServiceType)(common.PointerTo("ClusterIP")),
+		},
+	}
+
+	gatewayOverrideConfig := &v1alpha1.GatewayClassConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: "override-config"},
+		Spec: v1alpha1.GatewayClassConfigSpec{
+			ServiceType: (*corev1.ServiceType)(common.PointerTo("LoadBalancer")),
+		},
+	}
+
+	gc := &gwv1.GatewayClass{
+		ObjectMeta: metav1.ObjectMeta{Name: "consul"},
+		Spec: gwv1.GatewayClassSpec{
+			ControllerName: common.GatewayClassControllerName,
+			ParametersRef: &gwv1.ParametersReference{
+				Group: gwv1.Group(v1alpha1.GroupVersion.Group),
+				Kind:  v1alpha1.GatewayClassConfigKind,
+				Name:  "default-class-config",
+			},
+		},
+	}
+
+	client := fake.NewClientBuilder().WithScheme(s).WithObjects(classConfig, gatewayOverrideConfig, gc).Build()
+	controller := GatewayController{Client: client}
+
+	t.Run("without infrastructure parametersRef returns class config", func(t *testing.T) {
+		gw := gwv1.Gateway{
+			Spec: gwv1.GatewaySpec{
+				GatewayClassName: "consul",
+			},
+		}
+
+		res, err := controller.getEffectiveGatewayClassConfig(context.Background(), gw, gc)
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		require.Equal(t, corev1.ServiceType("ClusterIP"), *res.Spec.ServiceType)
+	})
+
+	t.Run("with valid infrastructure parametersRef overrides class config", func(t *testing.T) {
+		gw := gwv1.Gateway{
+			Spec: gwv1.GatewaySpec{
+				GatewayClassName: "consul",
+				Infrastructure: &gwv1.GatewayInfrastructure{
+					ParametersRef: &gwv1.LocalParametersReference{
+						Group: gwv1.Group(v1alpha1.GroupVersion.Group),
+						Kind:  gwv1.Kind(v1alpha1.GatewayClassConfigKind),
+						Name:  "override-config",
+					},
+				},
+			},
+		}
+
+		res, err := controller.getEffectiveGatewayClassConfig(context.Background(), gw, gc)
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		require.Equal(t, corev1.ServiceType("LoadBalancer"), *res.Spec.ServiceType)
+	})
+
+	t.Run("with missing infrastructure parametersRef returns error", func(t *testing.T) {
+		gw := gwv1.Gateway{
+			Spec: gwv1.GatewaySpec{
+				GatewayClassName: "consul",
+				Infrastructure: &gwv1.GatewayInfrastructure{
+					ParametersRef: &gwv1.LocalParametersReference{
+						Group: gwv1.Group(v1alpha1.GroupVersion.Group),
+						Kind:  gwv1.Kind(v1alpha1.GatewayClassConfigKind),
+						Name:  "non-existent-config",
+					},
+				},
+			},
+		}
+
+		res, err := controller.getEffectiveGatewayClassConfig(context.Background(), gw, gc)
+		require.Error(t, err)
+		require.Nil(t, res)
+		require.Contains(t, err.Error(), "GatewayClassConfig not found")
+	})
+
+	t.Run("with unsupported kind returns error", func(t *testing.T) {
+		gw := gwv1.Gateway{
+			Spec: gwv1.GatewaySpec{
+				GatewayClassName: "consul",
+				Infrastructure: &gwv1.GatewayInfrastructure{
+					ParametersRef: &gwv1.LocalParametersReference{
+						Group: gwv1.Group(v1alpha1.GroupVersion.Group),
+						Kind:  "ConfigMap",
+						Name:  "my-cm",
+					},
+				},
+			},
+		}
+
+		res, err := controller.getEffectiveGatewayClassConfig(context.Background(), gw, gc)
+		require.Error(t, err)
+		require.Nil(t, res)
+		require.Contains(t, err.Error(), "incorrect type for parametersRef")
+	})
+}

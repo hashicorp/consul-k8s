@@ -69,11 +69,28 @@ func (g *Gatekeeper) roleBinding(gateway gwv1.Gateway, gcc v1alpha1.GatewayClass
 	serviceAccount := g.serviceAccount(gateway, config)
 	role := g.role(gateway, gcc, config)
 
+	labels := common.LabelsForGateway(&gateway)
+	var annotations map[string]string
+	if gateway.Spec.Infrastructure != nil {
+		for k, v := range gateway.Spec.Infrastructure.Labels {
+			if _, exists := labels[string(k)]; !exists {
+				labels[string(k)] = string(v)
+			}
+		}
+		if len(gateway.Spec.Infrastructure.Annotations) > 0 {
+			annotations = make(map[string]string, len(gateway.Spec.Infrastructure.Annotations))
+			for k, v := range gateway.Spec.Infrastructure.Annotations {
+				annotations[string(k)] = string(v)
+			}
+		}
+	}
+
 	return &rbac.RoleBinding{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      gateway.Name,
-			Namespace: gateway.Namespace,
-			Labels:    common.LabelsForGateway(&gateway),
+			Name:        gateway.Name,
+			Namespace:   gateway.Namespace,
+			Labels:      labels,
+			Annotations: annotations,
 		},
 		RoleRef: rbac.RoleRef{
 			APIGroup: "rbac.authorization.k8s.io",

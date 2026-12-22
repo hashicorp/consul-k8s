@@ -79,10 +79,45 @@ func (t ResourceTranslator) ToAPIGateway(gateway gwv1.Gateway, resources *Resour
 			constants.MetaKeyKubeNS:   gateway.Namespace,
 			constants.MetaKeyKubeName: gateway.Name,
 		}),
-		Listeners: listeners,
-		TLS:       gatewayTLS(gateway.Annotations),
-		Defaults:  t.translateGatewayDefaults(gateway),
-		ExtAuthz:  gatewayExtAuthz(gateway.Annotations),
+		Listeners:      listeners,
+		TLS:            gatewayTLS(gateway.Annotations),
+		Defaults:       t.translateGatewayDefaults(gateway),
+		ExtAuthz:       gatewayExtAuthz(gateway.Annotations),
+		Infrastructure: translateGatewayInfrastructure(gateway.Spec.Infrastructure),
+	}
+}
+
+// translateGatewayInfrastructure translates Kubernetes GatewayInfrastructure into Consul API GatewayInfrastructure.
+func translateGatewayInfrastructure(infra *gwv1.GatewayInfrastructure) *api.GatewayInfrastructure {
+	if infra == nil {
+		return nil
+	}
+	var labels map[string]string
+	if len(infra.Labels) > 0 {
+		labels = make(map[string]string, len(infra.Labels))
+		for k, v := range infra.Labels {
+			labels[string(k)] = string(v)
+		}
+	}
+	var annotations map[string]string
+	if len(infra.Annotations) > 0 {
+		annotations = make(map[string]string, len(infra.Annotations))
+		for k, v := range infra.Annotations {
+			annotations[string(k)] = string(v)
+		}
+	}
+	var parametersRef *api.GatewayParametersReference
+	if infra.ParametersRef != nil {
+		parametersRef = &api.GatewayParametersReference{
+			Group: string(infra.ParametersRef.Group),
+			Kind:  string(infra.ParametersRef.Kind),
+			Name:  string(infra.ParametersRef.Name),
+		}
+	}
+	return &api.GatewayInfrastructure{
+		Labels:        labels,
+		Annotations:   annotations,
+		ParametersRef: parametersRef,
 	}
 }
 

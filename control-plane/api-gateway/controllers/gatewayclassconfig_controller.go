@@ -95,7 +95,17 @@ func gatewayClassUsesConfig(gc gwv1.GatewayClass, gcc *v1alpha1.GatewayClassConf
 		parameterRef.Name == gcc.Name
 }
 
-// GatewayClassConfigInUse determines whether any GatewayClass in the cluster
+func gatewayUsesConfig(g gwv1.Gateway, gcc *v1alpha1.GatewayClassConfig) bool {
+	if g.Spec.Infrastructure == nil || g.Spec.Infrastructure.ParametersRef == nil {
+		return false
+	}
+	pr := g.Spec.Infrastructure.ParametersRef
+	return (string(pr.Group) == "" || string(pr.Group) == v1alpha1.ConsulHashicorpGroup) &&
+		pr.Kind == v1alpha1.GatewayClassConfigKind &&
+		string(pr.Name) == gcc.Name
+}
+
+// GatewayClassConfigInUse determines whether any GatewayClass or Gateway in the cluster
 // references the provided GatewayClassConfig.
 func gatewayClassConfigInUse(ctx context.Context, k8sClient client.Client, gcc *v1alpha1.GatewayClassConfig) (bool, error) {
 	list := &gwv1.GatewayClassList{}
@@ -109,6 +119,17 @@ func gatewayClassConfigInUse(ctx context.Context, k8sClient client.Client, gcc *
 		}
 	}
 
+	gwList := &gwv1.GatewayList{}
+	if err := k8sClient.List(ctx, gwList); err != nil {
+		return false, err
+	}
+
+	for _, gw := range gwList.Items {
+		if gatewayUsesConfig(gw, gcc) {
+			return true, nil
+		}
+	}
+
 	return false, nil
 }
 
@@ -118,7 +139,25 @@ func (r *GatewayClassConfigController) SetupWithManager(ctx context.Context, mgr
 		For(&v1alpha1.GatewayClassConfig{}).
 		// Watch for changes to GatewayClass objects associated with this config for purposes of finalizer removal.
 		Watches(&gwv1.GatewayClass{}, r.transformGatewayClassToGatewayClassConfig()).
+		Watches(&gwv1.Gateway{}, r.transformGatewayToGatewayClassConfig()).
 		Complete(r)
+}
+
+func (r *GatewayClassConfigController) transformGatewayToGatewayClassConfig() handler.EventHandler {
+	return handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, o client.Object) []reconcile.Request {
+		gw := o.(*gwv1.Gateway)
+		if gw.Spec.Infrastructure != nil && gw.Spec.Infrastructure.ParametersRef != nil {
+			pr := gw.Spec.Infrastructure.ParametersRef
+			if pr.Kind == v1alpha1.GatewayClassConfigKind {
+				return []reconcile.Request{{
+					NamespacedName: types.NamespacedName{
+						Name: string(pr.Name),
+					},
+				}}
+			}
+		}
+		return nil
+	})
 }
 
 func (r *GatewayClassConfigController) transformGatewayClassToGatewayClassConfig() handler.EventHandler {

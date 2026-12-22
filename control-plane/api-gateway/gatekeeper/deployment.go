@@ -142,11 +142,29 @@ func (g *Gatekeeper) deployment(ctx context.Context, gateway gwv1.Gateway, gcc v
 		return nil, err
 	}
 
+	labels := common.LabelsForGateway(&gateway)
+	if gateway.Spec.Infrastructure != nil {
+		for k, v := range gateway.Spec.Infrastructure.Labels {
+			if _, exists := labels[string(k)]; !exists {
+				labels[string(k)] = string(v)
+			}
+		}
+	}
+
+	deploymentAnnotations := map[string]string{}
+	if gateway.Spec.Infrastructure != nil {
+		for k, v := range gateway.Spec.Infrastructure.Annotations {
+			deploymentAnnotations[string(k)] = string(v)
+			annotations[string(k)] = string(v)
+		}
+	}
+
 	return &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      gateway.Name,
-			Namespace: gateway.Namespace,
-			Labels:    common.LabelsForGateway(&gateway),
+			Name:        gateway.Name,
+			Namespace:   gateway.Namespace,
+			Labels:      labels,
+			Annotations: deploymentAnnotations,
 		},
 		Spec: appsv1.DeploymentSpec{
 			Replicas: replicas,
@@ -155,7 +173,7 @@ func (g *Gatekeeper) deployment(ctx context.Context, gateway gwv1.Gateway, gcc v
 			},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
-					Labels:      common.LabelsForGateway(&gateway),
+					Labels:      labels,
 					Annotations: annotations,
 				},
 				Spec: corev1.PodSpec{
@@ -227,6 +245,14 @@ func mergeDeployments(log logr.Logger, gateway gwv1.Gateway, a, b *appsv1.Deploy
 // Deployment returned by the Kubernetes API and one that we would create
 // in memory which are perfectly fine. We want to ignore those differences.
 func compareDeployments(a, b *appsv1.Deployment) bool {
+	if !cmp.Equal(a.Spec.Template.Labels, b.Spec.Template.Labels) {
+		return false
+	}
+
+	if !cmp.Equal(a.Spec.Template.Annotations, b.Spec.Template.Annotations) {
+		return false
+	}
+
 	if len(b.Spec.Template.Spec.InitContainers) != len(a.Spec.Template.Spec.InitContainers) {
 		return false
 	}
@@ -315,6 +341,15 @@ func mergeAnnotation(b *appsv1.Deployment, annotations map[string]string) {
 func newDeploymentMutator(deployment, mutated, existingDeployment *appsv1.Deployment, deploymentExists bool, gateway gwv1.Gateway, scheme *runtime.Scheme, log logr.Logger) resourceMutator {
 	return func() error {
 		mutated = mergeDeployments(log, gateway, deployment, mutated)
+		mutated.ObjectMeta.Labels = deployment.ObjectMeta.Labels
+		if len(deployment.ObjectMeta.Annotations) > 0 {
+			if mutated.ObjectMeta.Annotations == nil {
+				mutated.ObjectMeta.Annotations = make(map[string]string)
+			}
+			for k, v := range deployment.ObjectMeta.Annotations {
+				mutated.ObjectMeta.Annotations[k] = v
+			}
+		}
 		if deploymentExists {
 			mergeAnnotation(mutated, existingDeployment.Spec.Template.Annotations)
 		}

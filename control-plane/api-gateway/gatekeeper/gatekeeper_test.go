@@ -2231,6 +2231,76 @@ func configureServiceAccount(name, namespace string, labels map[string]string, r
 	}
 }
 
+func TestInfrastructurePropagation(t *testing.T) {
+	gateway := gwv1.Gateway{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test-gw",
+			Namespace: "default",
+			UID:       "uid-123",
+		},
+		Spec: gwv1.GatewaySpec{
+			Infrastructure: &gwv1.GatewayInfrastructure{
+				Labels: map[gwv1.LabelKey]gwv1.LabelValue{
+					"env":         "production",
+					"cost-center": "platform",
+				},
+				Annotations: map[gwv1.AnnotationKey]gwv1.AnnotationValue{
+					"linkerd.io/inject":                                 "enabled",
+					"service.beta.kubernetes.io/aws-load-balancer-type": "nlb",
+				},
+			},
+			Listeners: []gwv1.Listener{
+				{
+					Name:     "http",
+					Port:     80,
+					Protocol: "HTTP",
+				},
+			},
+		},
+	}
+
+	gcc := v1alpha1.GatewayClassConfig{
+		Spec: v1alpha1.GatewayClassConfigSpec{
+			ServiceType: (*corev1.ServiceType)(common.PointerTo("LoadBalancer")),
+		},
+	}
+
+	s := runtime.NewScheme()
+	require.NoError(t, gwv1.AddToScheme(s))
+	require.NoError(t, v1alpha1.AddToScheme(s))
+	require.NoError(t, rbac.AddToScheme(s))
+	require.NoError(t, corev1.AddToScheme(s))
+	require.NoError(t, appsv1.AddToScheme(s))
+	fakeClient := fake.NewClientBuilder().WithScheme(s).Build()
+	g := New(logrtest.New(t), fakeClient, nil, fakeClient)
+
+	svc := g.service(gateway, gcc)
+	require.Equal(t, "production", svc.Labels["env"])
+	require.Equal(t, "platform", svc.Labels["cost-center"])
+	require.Equal(t, "nlb", svc.Annotations["service.beta.kubernetes.io/aws-load-balancer-type"])
+	require.Equal(t, "enabled", svc.Annotations["linkerd.io/inject"])
+
+	deploy, err := g.deployment(context.Background(), gateway, gcc, common.HelmConfig{}, common.PointerTo(int32(1)))
+	require.NoError(t, err)
+	require.Equal(t, "production", deploy.Labels["env"])
+	require.Equal(t, "platform", deploy.Labels["cost-center"])
+	require.Equal(t, "nlb", deploy.Annotations["service.beta.kubernetes.io/aws-load-balancer-type"])
+	require.Equal(t, "production", deploy.Spec.Template.Labels["env"])
+	require.Equal(t, "enabled", deploy.Spec.Template.Annotations["linkerd.io/inject"])
+
+	sa := g.serviceAccount(gateway, common.HelmConfig{})
+	require.Equal(t, "production", sa.Labels["env"])
+	require.Equal(t, "enabled", sa.Annotations["linkerd.io/inject"])
+
+	role := g.role(gateway, gcc, common.HelmConfig{})
+	require.Equal(t, "production", role.Labels["env"])
+	require.Equal(t, "enabled", role.Annotations["linkerd.io/inject"])
+
+	rb := g.roleBinding(gateway, gcc, common.HelmConfig{})
+	require.Equal(t, "production", rb.Labels["env"])
+	require.Equal(t, "enabled", rb.Annotations["linkerd.io/inject"])
+}
+
 func requireQuantity(t *testing.T, v string) resource.Quantity {
 	quantity, err := resource.ParseQuantity(v)
 	require.NoError(t, err)

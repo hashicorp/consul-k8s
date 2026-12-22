@@ -84,6 +84,16 @@ func (g *Gatekeeper) service(gateway gwv1.Gateway, gcc v1alpha1.GatewayClassConf
 		seenPorts[listener.Port] = struct{}{}
 	}
 
+	// Build labels, propagating infrastructure labels while preserving system labels
+	labels := common.LabelsForGateway(&gateway)
+	if gateway.Spec.Infrastructure != nil {
+		for k, v := range gateway.Spec.Infrastructure.Labels {
+			if _, exists := labels[string(k)]; !exists {
+				labels[string(k)] = string(v)
+			}
+		}
+	}
+
 	// Copy annotations from the Gateway, filtered by those allowed by the GatewayClassConfig.
 	allowedAnnotations := gcc.Spec.CopyAnnotations.Service
 	if allowedAnnotations == nil {
@@ -95,12 +105,18 @@ func (g *Gatekeeper) service(gateway gwv1.Gateway, gcc v1alpha1.GatewayClassConf
 			annotations[allowedAnnotation] = value
 		}
 	}
+	// Propagate infrastructure annotations
+	if gateway.Spec.Infrastructure != nil {
+		for k, v := range gateway.Spec.Infrastructure.Annotations {
+			annotations[string(k)] = string(v)
+		}
+	}
 
 	return &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        gateway.Name,
 			Namespace:   gateway.Namespace,
-			Labels:      common.LabelsForGateway(&gateway),
+			Labels:      labels,
 			Annotations: annotations,
 		},
 		Spec: corev1.ServiceSpec{

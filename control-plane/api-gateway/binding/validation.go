@@ -149,8 +149,14 @@ func validateRefs(route client.Object, refs []gwv1.BackendRef, resources *common
 
 // validateGateway validates that a gateway is semantically valid given
 // the set of features that we support.
-func validateGateway(gateway gwv1.Gateway, pods []corev1.Pod, consulGateway *api.APIGatewayConfigEntry) gatewayValidationResult {
+func validateGateway(gateway gwv1.Gateway, pods []corev1.Pod, consulGateway *api.APIGatewayConfigEntry, invalidParamsErr ...error) gatewayValidationResult {
 	var result gatewayValidationResult
+
+	if len(invalidParamsErr) > 0 && invalidParamsErr[0] != nil {
+		result.invalidParametersErr = invalidParamsErr[0]
+		result.acceptedErr = invalidParamsErr[0]
+		return result
+	}
 
 	if len(gateway.Spec.Addresses) > 0 {
 		result.acceptedErr = errGatewayUnsupportedAddress

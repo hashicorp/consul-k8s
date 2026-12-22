@@ -121,7 +121,18 @@ func (e entryComparator) apiGatewaysEqual(a, b api.APIGatewayConfigEntry) bool {
 		slices.EqualFunc(a.Listeners, b.Listeners, e.apiGatewayListenersEqual) &&
 		a.TLS.Enabled == b.TLS.Enabled &&
 		e.upstreamLimitsEqual(a.Defaults, b.Defaults) &&
-		bothNilOrEqualFunc(a.ExtAuthz, b.ExtAuthz, gatewayExtAuthzEqual)
+		bothNilOrEqualFunc(a.ExtAuthz, b.ExtAuthz, gatewayExtAuthzEqual) &&
+		bothNilOrEqualFunc(a.Infrastructure, b.Infrastructure, gatewayInfrastructureEqual)
+}
+
+func gatewayInfrastructureEqual(a, b api.GatewayInfrastructure) bool {
+	return maps.Equal(a.Labels, b.Labels) &&
+		maps.Equal(a.Annotations, b.Annotations) &&
+		bothNilOrEqualFunc(a.ParametersRef, b.ParametersRef, gatewayParametersRefEqual)
+}
+
+func gatewayParametersRefEqual(a, b api.GatewayParametersReference) bool {
+	return a.Group == b.Group && a.Kind == b.Kind && a.Name == b.Name
 }
 
 func gatewayExtAuthzEqual(a, b api.APIGatewayExtAuthz) bool {

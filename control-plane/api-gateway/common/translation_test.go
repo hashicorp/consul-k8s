@@ -2488,3 +2488,51 @@ func TestToAPIGatewayListener_ProtocolAnnotation(t *testing.T) {
 		})
 	}
 }
+
+func TestTranslator_ToAPIGateway_Infrastructure(t *testing.T) {
+	t.Parallel()
+
+	translator := ResourceTranslator{
+		EnableConsulNamespaces: false,
+		ConsulDestNamespace:    "default",
+	}
+
+	gateway := gwv1.Gateway{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "infra-gw",
+			Namespace: "default",
+		},
+		Spec: gwv1.GatewaySpec{
+			Infrastructure: &gwv1.GatewayInfrastructure{
+				Labels: map[gwv1.LabelKey]gwv1.LabelValue{
+					"env": "prod",
+				},
+				Annotations: map[gwv1.AnnotationKey]gwv1.AnnotationValue{
+					"linkerd.io/inject": "enabled",
+				},
+				ParametersRef: &gwv1.LocalParametersReference{
+					Group: gwv1.Group(v1alpha1.GroupVersion.Group),
+					Kind:  gwv1.Kind(v1alpha1.GatewayClassConfigKind),
+					Name:  "custom-config",
+				},
+			},
+			Listeners: []gwv1.Listener{
+				{
+					Name:     "http",
+					Port:     80,
+					Protocol: gwv1.HTTPProtocolType,
+				},
+			},
+		},
+	}
+
+	resources := NewResourceMap(translator, fakeReferenceValidator{}, logrtest.NewTestLogger(t))
+	entry := translator.ToAPIGateway(gateway, resources, nil)
+	require.NotNil(t, entry.Infrastructure)
+	require.Equal(t, map[string]string{"env": "prod"}, entry.Infrastructure.Labels)
+	require.Equal(t, map[string]string{"linkerd.io/inject": "enabled"}, entry.Infrastructure.Annotations)
+	require.NotNil(t, entry.Infrastructure.ParametersRef)
+	require.Equal(t, v1alpha1.GroupVersion.Group, entry.Infrastructure.ParametersRef.Group)
+	require.Equal(t, v1alpha1.GatewayClassConfigKind, entry.Infrastructure.ParametersRef.Kind)
+	require.Equal(t, "custom-config", entry.Infrastructure.ParametersRef.Name)
+}

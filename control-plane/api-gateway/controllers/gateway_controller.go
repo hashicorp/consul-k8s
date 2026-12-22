@@ -117,11 +117,17 @@ func (r *GatewayController) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		log.Info("final cleanup for previously controlled gateway")
 	}
 
-	// get the gateway class config
-	gatewayClassConfig, err := r.getConfigForGatewayClass(ctx, gatewayClass)
+	// get the effective gateway class config (merging gateway-level parametersRef over class-level parametersRef)
+	var invalidParametersErr error
+	gatewayClassConfig, err := r.getEffectiveGatewayClassConfig(ctx, gateway, gatewayClass)
 	if err != nil {
-		log.Error(err, "error fetching the gateway class config")
-		return ctrl.Result{}, err
+		if strings.Contains(err.Error(), "parametersRef") || strings.Contains(err.Error(), "GatewayClassConfig not found") {
+			invalidParametersErr = err
+			log.Error(err, "invalid infrastructure parametersRef on Gateway")
+		} else {
+			log.Error(err, "error fetching the gateway class config")
+			return ctrl.Result{}, err
+		}
 	}
 	// get all namespaces
 	namespaces, err := r.getNamespaces(ctx)
@@ -231,6 +237,7 @@ func (r *GatewayController) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	config.ConsulGatewayServices = consulServices
 	config.Policies = policies
 	config.HelmConfig = effectiveHelmConfig
+	config.InvalidParametersErr = invalidParametersErr
 
 	binder := binding.NewBinder(config)
 
@@ -1219,6 +1226,99 @@ func (c *GatewayController) getRelatedTCPRoutes(ctx context.Context, gateway typ
 	}
 
 	return list.Items, nil
+}
+
+// mergeGatewayClassConfig merges an override GatewayClassConfig into a base GatewayClassConfig.
+// Values from override take precedence over base.
+func mergeGatewayClassConfig(base, override *v1alpha1.GatewayClassConfig) *v1alpha1.GatewayClassConfig {
+	if base == nil && override == nil {
+		return nil
+	}
+	if base == nil {
+		return override.DeepCopy()
+	}
+	if override == nil {
+		return base.DeepCopy()
+	}
+
+	merged := base.DeepCopy()
+
+	if override.Spec.ServiceType != nil {
+		merged.Spec.ServiceType = override.Spec.ServiceType
+	}
+	if len(override.Spec.NodeSelector) > 0 {
+		if merged.Spec.NodeSelector == nil {
+			merged.Spec.NodeSelector = make(map[string]string)
+		}
+		for k, v := range override.Spec.NodeSelector {
+			merged.Spec.NodeSelector[k] = v
+		}
+	}
+	if len(override.Spec.Tolerations) > 0 {
+		merged.Spec.Tolerations = override.Spec.Tolerations
+	}
+	if override.Spec.DeploymentSpec.Resources != nil {
+		merged.Spec.DeploymentSpec.Resources = override.Spec.DeploymentSpec.Resources
+	}
+	if override.Spec.DeploymentSpec.DefaultInstances != nil {
+		merged.Spec.DeploymentSpec.DefaultInstances = override.Spec.DeploymentSpec.DefaultInstances
+	}
+	if override.Spec.DeploymentSpec.MaxInstances != nil {
+		merged.Spec.DeploymentSpec.MaxInstances = override.Spec.DeploymentSpec.MaxInstances
+	}
+	if override.Spec.DeploymentSpec.MinInstances != nil {
+		merged.Spec.DeploymentSpec.MinInstances = override.Spec.DeploymentSpec.MinInstances
+	}
+	if len(override.Spec.CopyAnnotations.Service) > 0 {
+		merged.Spec.CopyAnnotations.Service = override.Spec.CopyAnnotations.Service
+	}
+	if override.Spec.PodSecurityPolicy != "" {
+		merged.Spec.PodSecurityPolicy = override.Spec.PodSecurityPolicy
+	}
+	if override.Spec.OpenshiftSCCName != "" {
+		merged.Spec.OpenshiftSCCName = override.Spec.OpenshiftSCCName
+	}
+	if override.Spec.MapPrivilegedContainerPorts != 0 {
+		merged.Spec.MapPrivilegedContainerPorts = override.Spec.MapPrivilegedContainerPorts
+	}
+	if override.Spec.Metrics.Enabled != nil {
+		merged.Spec.Metrics.Enabled = override.Spec.Metrics.Enabled
+	}
+	if override.Spec.Metrics.Port != nil {
+		merged.Spec.Metrics.Port = override.Spec.Metrics.Port
+	}
+	if override.Spec.Metrics.Path != nil {
+		merged.Spec.Metrics.Path = override.Spec.Metrics.Path
+	}
+
+	return merged
+}
+
+func (c *GatewayController) getEffectiveGatewayClassConfig(ctx context.Context, gateway gwv1.Gateway, gatewayClass *gwv1.GatewayClass) (*v1alpha1.GatewayClassConfig, error) {
+	classConfig, err := c.getConfigForGatewayClass(ctx, gatewayClass)
+	if err != nil {
+		return nil, err
+	}
+
+	if gateway.Spec.Infrastructure != nil && gateway.Spec.Infrastructure.ParametersRef != nil {
+		ref := gateway.Spec.Infrastructure.ParametersRef
+		if (string(ref.Group) != "" && string(ref.Group) != v1alpha1.GroupVersion.Group) ||
+			ref.Kind != v1alpha1.GatewayClassConfigKind {
+			return nil, fmt.Errorf("incorrect type for parametersRef. Expected GatewayClassConfig, got %q", ref.Kind)
+		}
+
+		gwConfig := &v1alpha1.GatewayClassConfig{}
+		if err := c.Client.Get(ctx, types.NamespacedName{Name: string(ref.Name)}, gwConfig); err != nil {
+			if k8serrors.IsNotFound(err) {
+				return nil, fmt.Errorf("GatewayClassConfig not found %q", ref.Name)
+			}
+			return nil, err
+		}
+
+		return mergeGatewayClassConfig(classConfig, gwConfig), nil
+	}
+
+	return classConfig, nil
 }
 
 func (c *GatewayController) getConfigForGatewayClass(ctx context.Context, gatewayClass *gwv1.GatewayClass) (*v1alpha1.GatewayClassConfig, error) {
