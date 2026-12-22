@@ -69,8 +69,24 @@ spec:
         - name: install-cni
           image: {{ .Values.global.imageK8S }}
           {{ template "consul.imagePullPolicy" . }}
+          # The installer only copies files into the host CNI directories, so it does not need privileged mode
+          # or any Linux capabilities. Root (from the pod securityContext) is still required to write to the
+          # root-owned host directories.
           securityContext:
+            {{- if .Values.global.openshift.enabled }}
+            # On OpenShift, privileged mode is kept so the container runs with an SELinux type that can write to
+            # the host CNI directories.
             privileged: true
+            {{- else }}
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+            {{- end }}
           env:
             - name: POD_UID
               valueFrom:

@@ -679,8 +679,7 @@ func copyToken(src, dst string) error {
 		return fmt.Errorf("failed to read source token: %w", err)
 	}
 
-	// Write to destination with correct permissions
-	if err := os.WriteFile(dst, content, 0644); err != nil {
+	if err := writeSecretFile(dst, content); err != nil {
 		return fmt.Errorf("failed to write destination token: %w", err)
 	}
 

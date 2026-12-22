@@ -1,0 +1,4 @@
+```release-note:security
+helm: The CNI installer DaemonSet container no longer runs privileged (except on OpenShift). It now drops all Linux capabilities, disallows privilege escalation, uses a read-only root filesystem and the RuntimeDefault seccomp profile. The CNI ClusterRole only grants `get` and `update` on pods, and the CNI PodSecurityPolicy no longer allows privileged containers.
+cni: The kubeconfig and service account token copied to the host CNI net directory are now written with `0600` permissions.
+```

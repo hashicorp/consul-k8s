@@ -52,3 +52,14 @@ load _helpers
       .
 }
 
+
+@test "cni/ClusterRole: only allows get and update on pods" {
+  cd `chart_dir`
+  local actual=$(helm template \
+      -s templates/cni-clusterrole.yaml  \
+      --set 'connectInject.cni.enabled=true' \
+      --set 'connectInject.enabled=true' \
+      . | tee /dev/stderr |
+      yq -c '.rules[] | select(.resources[0] == "pods") | .verbs' | tee /dev/stderr)
+  [ "${actual}" = '["get","update"]' ]
+}

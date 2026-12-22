@@ -738,3 +738,30 @@ func TestCleanup_MarkerRemovalError(t *testing.T) {
 
 	require.Contains(t, logs.String(), "Unable to remove file")
 }
+
+func TestCopyToken_RestrictsPermissions(t *testing.T) {
+	cases := map[string]bool{
+		"new destination file":         false,
+		"existing world-readable file": true,
+	}
+	for name, exists := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			src := filepath.Join(dir, "source-token")
+			dst := filepath.Join(dir, "host-token")
+			require.NoError(t, os.WriteFile(src, []byte("new-token"), 0o644))
+			if exists {
+				require.NoError(t, os.WriteFile(dst, []byte("old-token"), 0o644))
+			}
+
+			require.NoError(t, copyToken(src, dst))
+
+			content, err := os.ReadFile(dst)
+			require.NoError(t, err)
+			require.Equal(t, "new-token", string(content))
+			info, err := os.Stat(dst)
+			require.NoError(t, err)
+			require.Equal(t, secretFileMode, info.Mode().Perm())
+		})
+	}
+}

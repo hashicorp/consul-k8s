@@ -14,11 +14,9 @@ rules:
 - apiGroups: [""]
   resources: 
   - pods
+  # The consul-cni plugin only reads a pod and updates its transparent proxy status annotation.
   verbs: 
   - get
-  - list
-  - watch
-  - patch
   - update
 - apiGroups: ["policy"]
   resources:

@@ -72,12 +72,25 @@ func createKubeConfig(destDir string, cfg *config.CNIConfig) error {
 
 	// Write the kubeconfig file to the host.
 	destFile := filepath.Join(destDir, cfg.Kubeconfig)
-	err = os.WriteFile(destFile, data, os.FileMode(0o644))
+	err = writeSecretFile(destFile, data)
 	if err != nil {
 		return fmt.Errorf("error writing kube config file %s: %w", destFile, err)
 	}
 
 	return nil
+}
+
+// secretFileMode restricts files holding credentials to the owner (root), which is the user that runs the
+// consul-cni plugin.
+const secretFileMode os.FileMode = 0o600
+
+// writeSecretFile writes data to path with secretFileMode. os.WriteFile does not change the mode of an
+// existing file, so the mode is tightened first to also fix files written by older installers.
+func writeSecretFile(path string, data []byte) error {
+	if err := os.Chmod(path, secretFileMode); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return os.WriteFile(path, data, secretFileMode)
 }
 
 // kubeConfigYaml creates the kubeconfig in yaml format using kubectl packages.

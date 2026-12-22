@@ -202,6 +202,35 @@ rollingUpdate:
   [ "${actual}" = "true" ]
 }
 
+@test "cni/DaemonSet: install-cni container is not privileged and drops all capabilities by default" {
+  cd `chart_dir`
+  local security_context=$(helm template \
+      -s templates/cni-daemonset.yaml  \
+      --set 'connectInject.cni.enabled=true' \
+      --set 'connectInject.enabled=true' \
+      . | tee /dev/stderr |
+      yq -r '.spec.template.spec.containers[0].securityContext' | tee /dev/stderr)
+
+  [ "$(echo $security_context | jq -r .privileged)" = "false" ]
+  [ "$(echo $security_context | jq -r .allowPrivilegeEscalation)" = "false" ]
+  [ "$(echo $security_context | jq -r .readOnlyRootFilesystem)" = "true" ]
+  [ "$(echo $security_context | jq -c .capabilities)" = '{"drop":["ALL"]}' ]
+  [ "$(echo $security_context | jq -r .seccompProfile.type)" = "RuntimeDefault" ]
+}
+
+@test "cni/DaemonSet: install-cni container is privileged when global.openshift.enabled=true" {
+  cd `chart_dir`
+  local security_context=$(helm template \
+      -s templates/cni-daemonset.yaml  \
+      --set 'connectInject.cni.enabled=true' \
+      --set 'connectInject.enabled=true' \
+      --set 'global.openshift.enabled=true' \
+      . | tee /dev/stderr |
+      yq -r '.spec.template.spec.containers[0].securityContext' | tee /dev/stderr)
+
+  [ "$(echo $security_context | jq -c .)" = '{"privileged":true}' ]
+}
+
 #--------------------------------------------------------------------
 # volumes
 

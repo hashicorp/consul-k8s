@@ -54,3 +54,18 @@ load _helpers
       yq -r -c '.metadata.namespace' | tee /dev/stderr)
   [[ "${actual}" == "kube-system" ]]
 }
+
+@test "cni/PodSecurityPolicy: does not allow privileged containers or privilege escalation" {
+  cd `chart_dir`
+  local spec=$(helm template \
+      -s templates/cni-podsecuritypolicy.yaml  \
+      --set 'connectInject.cni.enabled=true' \
+      --set 'connectInject.enabled=true' \
+      --set 'global.enablePodSecurityPolicies=true' \
+      . | tee /dev/stderr |
+      yq -r '.spec' | tee /dev/stderr)
+
+  [ "$(echo $spec | jq -r .privileged)" = "false" ]
+  [ "$(echo $spec | jq -r .allowPrivilegeEscalation)" = "false" ]
+  [ "$(echo $spec | jq -c .requiredDropCapabilities)" = '["ALL"]' ]
+}

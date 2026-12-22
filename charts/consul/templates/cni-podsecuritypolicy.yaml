@@ -11,9 +11,10 @@ metadata:
     release: {{ .Release.Name }}
     component: cni 
 spec:
-  privileged: true
-  # GKE requires that allowPrivilegeEscalation:true if privileged: true.
-  allowPrivilegeEscalation: true 
+  privileged: false
+  allowPrivilegeEscalation: false
+  requiredDropCapabilities:
+  - ALL
   volumes:
   - hostPath
   - secret

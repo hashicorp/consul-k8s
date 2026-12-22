@@ -2800,7 +2800,9 @@ connectInject:
 
     # The security context for the CNI installer daemonset. This should be a YAML map corresponding to a
     # Kubernetes [SecurityContext](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/) object.
-    # By default, servers will run as root, with user ID `0` and group ID `0`.
+    # By default, the installer runs as root, with user ID `0` and group ID `0`, because it writes
+    # to the root-owned host CNI directories. The installer container is not privileged, drops all
+    # Linux capabilities and uses a read-only root filesystem.
     # Note: if running on OpenShift, this setting is ignored because the user and group are set automatically
     # by the OpenShift platform.
     # @type: map
