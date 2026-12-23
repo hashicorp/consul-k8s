@@ -1415,6 +1415,12 @@ server:
     # Type of service, supports LoadBalancer or NodePort.
     # @type: string
     type: LoadBalancer
+    # External traffic policy for LoadBalancer and NodePort services.
+    # Set to `Local` to route traffic only to node-local endpoints or `Cluster`
+    # to route traffic to endpoints across the cluster. If unset, Kubernetes
+    # uses its default policy.
+    # @type: string
+    externalTrafficPolicy: null
     # If service is of type NodePort, configures the nodePorts.
     nodePort:
       # Configures the nodePort to expose the Consul server http port.
