@@ -108,6 +108,54 @@ load _helpers
 }
 
 #--------------------------------------------------------------------
+# externalTrafficPolicy
+
+@test "expose-servers/Service: externalTrafficPolicy is omitted by default" {
+  cd `chart_dir`
+  local actual=$(helm template \
+      -s templates/expose-servers-service.yaml \
+      --set 'server.exposeService.enabled=true' \
+      . | tee /dev/stderr |
+      yq '.spec | has("externalTrafficPolicy")' | tee /dev/stderr)
+  [ "${actual}" = "false" ]
+}
+
+@test "expose-servers/Service: LoadBalancer supports externalTrafficPolicy Local" {
+  cd `chart_dir`
+  local actual=$(helm template \
+      -s templates/expose-servers-service.yaml \
+      --set 'server.exposeService.enabled=true' \
+      --set 'server.exposeService.externalTrafficPolicy=Local' \
+      . | tee /dev/stderr |
+      yq -r '.spec.externalTrafficPolicy' | tee /dev/stderr)
+  [ "${actual}" = "Local" ]
+}
+
+@test "expose-servers/Service: NodePort supports externalTrafficPolicy Cluster" {
+  cd `chart_dir`
+  local actual=$(helm template \
+      -s templates/expose-servers-service.yaml \
+      --set 'server.exposeService.enabled=true' \
+      --set 'server.exposeService.type=NodePort' \
+      --set 'server.exposeService.externalTrafficPolicy=Cluster' \
+      . | tee /dev/stderr |
+      yq -r '.spec.externalTrafficPolicy' | tee /dev/stderr)
+  [ "${actual}" = "Cluster" ]
+}
+
+@test "expose-servers/Service: ClusterIP omits externalTrafficPolicy" {
+  cd `chart_dir`
+  local actual=$(helm template \
+      -s templates/expose-servers-service.yaml \
+      --set 'server.exposeService.enabled=true' \
+      --set 'server.exposeService.type=ClusterIP' \
+      --set 'server.exposeService.externalTrafficPolicy=Local' \
+      . | tee /dev/stderr |
+      yq '.spec | has("externalTrafficPolicy")' | tee /dev/stderr)
+  [ "${actual}" = "false" ]
+}
+
+#--------------------------------------------------------------------
 # annotations
 
 @test "expose-servers/Service: no annotations by default" {

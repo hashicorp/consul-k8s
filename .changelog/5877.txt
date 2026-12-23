@@ -1,0 +1,3 @@
+```release-note:improvement
+helm: Add `server.exposeService.externalTrafficPolicy` to configure how LoadBalancer and NodePort Services route external traffic to Consul servers.
+```

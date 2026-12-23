@@ -21,6 +21,9 @@ metadata:
     {{- end }}
 spec:
   type: "{{ .Values.server.exposeService.type }}"
+  {{- if and .Values.server.exposeService.externalTrafficPolicy (eq .Values.server.exposeService.type "LoadBalancer" "NodePort") }}
+  externalTrafficPolicy: {{ .Values.server.exposeService.externalTrafficPolicy | quote }}
+  {{- end }}
   ports:
     {{- if (or (not .Values.global.tls.enabled) (not .Values.global.tls.httpsOnly)) }}
     - name: http
