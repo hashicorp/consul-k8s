@@ -57,3 +57,12 @@ func ParseTags(tagsAnno string) []string {
 
 	return tags
 }
+
+// CountTags returns the number of tags in the annotation.
+func CountTags(tagsAnno string) int {
+	tags := ParseTags(tagsAnno)
+	if len(tags) == 0 {
+		return 0
+	}
+	return len(tags)
+}
