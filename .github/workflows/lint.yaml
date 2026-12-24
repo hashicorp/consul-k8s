@@ -8,7 +8,7 @@ jobs:
       uses: ./.github/workflows/reusable-get-go-version.yml
 
     linting:
-      name: golangci-lint
+      name: golangci-lint (run)
       needs:
         - get-go-version
       runs-on: ubuntu-latest
@@ -58,3 +58,83 @@ jobs:
             install-mode: goinstall
             working-directory: acceptance
             skip-cache: true  # We have seen sticky timeout bugs crop up with caching enabled, so disabling for now
+
+    conditional-skip:
+      uses: ./.github/workflows/reusable-conditional-skip.yml
+
+    # .release/ changes (CRT release orchestration) don't affect coverage.
+    check-release-only:
+      runs-on: ubuntu-latest
+      name: Check whether only .release files changed
+      outputs:
+        release-only: ${{ steps.changed-files.outputs.only_changed }}
+      steps:
+        - uses: actions/checkout@0ad4b8fadaa221de15dcec353f45205ec38ea70b # v4.1.4
+          with:
+            fetch-depth: 0
+        - name: Check for changes outside .release
+          id: changed-files
+          uses: tj-actions/changed-files@2f7c5bfce28377bc069a65ba478de0a74aa0ca32 # v46.0.1
+          with:
+            files: |
+              .release/**
+
+    coverage:
+      needs:
+        - conditional-skip
+        - check-release-only
+        - get-go-version
+      if: >-
+        (github.base_ref == 'main' || startsWith(github.base_ref, 'release/')) &&
+        needs.conditional-skip.outputs.skip-ci != 'true' &&
+        needs.check-release-only.outputs.release-only != 'true'
+      uses: ./.github/workflows/coverage.yml
+      permissions:
+        contents: write
+        pull-requests: write
+        id-token: write
+      with:
+        go-version: ${{ needs.get-go-version.outputs.go-version }}
+        pr-number: ${{ github.event_name == 'pull_request' && toJson(github.event.pull_request.number) || '' }}
+
+    # Required check on main; depending on coverage makes the patch-coverage gate blocking.
+    golangci-lint:
+      name: golangci-lint
+      needs:
+        - linting
+        - conditional-skip
+        - check-release-only
+        - coverage
+      if: ${{ !cancelled() }}
+      runs-on: ubuntu-latest
+      steps:
+        - name: Require lint and coverage to pass
+          env:
+            LINT_RESULT: ${{ needs.linting.result }}
+            COVERAGE_RESULT: ${{ needs.coverage.result }}
+            BASE_REF: ${{ github.base_ref }}
+            SKIP_CI: ${{ needs.conditional-skip.outputs.skip-ci }}
+            RELEASE_ONLY: ${{ needs.check-release-only.outputs.release-only }}
+          run: |
+            set -euo pipefail
+
+            # Mirrors the coverage job's `if`; a failed skip check leaves outputs empty, so this fails closed.
+            coverage_expected=true
+            if [[ "${BASE_REF}" != "main" && "${BASE_REF}" != release/* ]] \
+              || [ "${SKIP_CI}" = "true" ] || [ "${RELEASE_ONLY}" = "true" ]; then
+              coverage_expected=false
+            fi
+
+            echo "golangci-lint (run): ${LINT_RESULT}"
+            echo "coverage:            ${COVERAGE_RESULT} (expected: ${coverage_expected})"
+
+            failed=0
+            if [ "${LINT_RESULT}" != "success" ]; then
+              echo "::error::Blocked: golangci-lint (run) ended with '${LINT_RESULT}'."
+              failed=1
+            fi
+            if [ "${coverage_expected}" = "true" ] && [ "${COVERAGE_RESULT}" != "success" ]; then
+              echo "::error::Blocked: coverage ended with '${COVERAGE_RESULT}'. See the 'coverage / coverage-gate' check for patch coverage details."
+              failed=1
+            fi
+            exit "${failed}"
