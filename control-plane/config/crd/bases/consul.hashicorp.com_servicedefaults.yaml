@@ -137,6 +137,39 @@ spec:
                   ExternalSNI is an optional setting that allows for the TLS SNI value
                   to be changed to a non-connect value when federating with an external system.
                 type: string
+              forwardedClientCert:
+                description: |-
+                  ForwardedClientCert lists the API gateways this service trusts to report
+                  the client certificate of their own external clients (Gateway API
+                  frontend TLS validation with AllowInsecureFallback). An API gateway sets
+                  the x-consul-client-cert-status, -uri-san, -subject and -sha256 request
+                  headers. By default the sidecar removes those headers from every
+                  request. Listing a gateway makes the sidecar pass the headers to the
+                  application when the request comes from that gateway, and still removes
+                  them from every other caller. A trusted gateway is as trusted as the
+                  application chooses to make it, so list only gateways you operate.
+                properties:
+                  trustedSources:
+                    description: |-
+                      TrustedSources are the API gateways whose x-consul-client-cert-*
+                      headers are passed to the application. Empty means none are trusted.
+                    items:
+                      description: ForwardedClientCertSource names a trusted API gateway.
+                      properties:
+                        name:
+                          description: Name is the service name of the API gateway.
+                          type: string
+                        namespace:
+                          description: Namespace of the API gateway. Defaults to the
+                            namespace of this service.
+                          type: string
+                        partition:
+                          description: Partition of the API gateway. Defaults to the
+                            partition of this service.
+                          type: string
+                      type: object
+                    type: array
+                type: object
               localConnectTimeoutMs:
                 description: |-
                   LocalConnectTimeoutMs is the number of milliseconds allowed to make connections to the local application

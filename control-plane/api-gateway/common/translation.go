@@ -99,7 +99,8 @@ func (t ResourceTranslator) frontendTLS(gateway gwv1.Gateway, resources *Resourc
 		}
 		// An unresolved configured policy must never become an absent policy.
 		deny := &api.APIGatewayFrontendTLSValidation{Mode: api.APIGatewayFrontendValidationDenyAll}
-		if FrontendValidationMode(validation) != gwv1.AllowValidOnly || len(validation.CACertificateRefs) != 1 {
+		mode := FrontendValidationMode(validation)
+		if (mode != gwv1.AllowValidOnly && mode != gwv1.AllowInsecureFallback) || len(validation.CACertificateRefs) != 1 {
 			return deny
 		}
 		ref := validation.CACertificateRefs[0]
@@ -115,7 +116,7 @@ func (t ResourceTranslator) frontendTLS(gateway gwv1.Gateway, resources *Resourc
 			return deny
 		}
 		return &api.APIGatewayFrontendTLSValidation{
-			Mode: api.APIGatewayFrontendValidationMode(FrontendValidationMode(validation)),
+			Mode: api.APIGatewayFrontendValidationMode(mode),
 			CACertificateRefs: []api.ResourceReference{t.NonNormalizedConfigEntryReference(
 				api.FileSystemCertificate,
 				types.NamespacedName{

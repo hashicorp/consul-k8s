@@ -121,6 +121,81 @@ type ServiceDefaultsSpec struct {
 	RateLimits *RateLimits `json:"rateLimits,omitempty"`
 	// EnvoyExtensions are a list of extensions to modify Envoy proxy configuration.
 	EnvoyExtensions EnvoyExtensions `json:"envoyExtensions,omitempty"`
+	// ForwardedClientCert lists the API gateways this service trusts to report
+	// the client certificate of their own external clients (Gateway API
+	// frontend TLS validation with AllowInsecureFallback). An API gateway sets
+	// the x-consul-client-cert-status, -uri-san, -subject and -sha256 request
+	// headers. By default the sidecar removes those headers from every
+	// request. Listing a gateway makes the sidecar pass the headers to the
+	// application when the request comes from that gateway, and still removes
+	// them from every other caller. A trusted gateway is as trusted as the
+	// application chooses to make it, so list only gateways you operate.
+	ForwardedClientCert *ForwardedClientCert `json:"forwardedClientCert,omitempty"`
+}
+
+// ForwardedClientCert is the set of API gateways a service trusts to report
+// the client certificate of their own external clients.
+type ForwardedClientCert struct {
+	// TrustedSources are the API gateways whose x-consul-client-cert-*
+	// headers are passed to the application. Empty means none are trusted.
+	TrustedSources []ForwardedClientCertSource `json:"trustedSources,omitempty"`
+}
+
+// ForwardedClientCertSource names a trusted API gateway.
+type ForwardedClientCertSource struct {
+	// Name is the service name of the API gateway.
+	Name string `json:"name,omitempty"`
+	// Namespace of the API gateway. Defaults to the namespace of this service.
+	Namespace string `json:"namespace,omitempty"`
+	// Partition of the API gateway. Defaults to the partition of this service.
+	Partition string `json:"partition,omitempty"`
+}
+
+func (f *ForwardedClientCert) toConsul() *capi.ForwardedClientCertConfig {
+	if f == nil {
+		return nil
+	}
+	out := &capi.ForwardedClientCertConfig{}
+	for _, src := range f.TrustedSources {
+		out.TrustedSources = append(out.TrustedSources, capi.ForwardedClientCertSource{
+			Name:      src.Name,
+			Namespace: src.Namespace,
+			Partition: src.Partition,
+		})
+	}
+	return out
+}
+
+func (f *ForwardedClientCert) validate(path *field.Path, consulMeta common.ConsulMeta) field.ErrorList {
+	if f == nil {
+		return nil
+	}
+	var errs field.ErrorList
+	seen := map[string]struct{}{}
+	for i, src := range f.TrustedSources {
+		p := path.Child("trustedSources").Index(i)
+		switch {
+		case strings.TrimSpace(src.Name) == "":
+			errs = append(errs, field.Required(p.Child("name"), "the name of a trusted API gateway is required"))
+			continue
+		case src.Name == "*":
+			errs = append(errs, field.Invalid(p.Child("name"), src.Name, "a wildcard is not allowed, name each trusted gateway"))
+			continue
+		}
+		if src.Partition != "" && !consulMeta.PartitionsEnabled {
+			errs = append(errs, field.Invalid(p.Child("partition"), src.Partition, "Consul Enterprise admin partitions must be enabled to set a partition"))
+		}
+		if src.Namespace != "" && !consulMeta.NamespacesEnabled {
+			errs = append(errs, field.Invalid(p.Child("namespace"), src.Namespace, "Consul Enterprise namespaces must be enabled to set a namespace"))
+		}
+		key := src.Partition + "/" + src.Namespace + "/" + src.Name
+		if _, dup := seen[key]; dup {
+			errs = append(errs, field.Duplicate(p, key))
+			continue
+		}
+		seen[key] = struct{}{}
+	}
+	return errs
 }
 
 type Upstreams struct {
@@ -458,6 +533,7 @@ func (in *ServiceDefaults) ToConsul(datacenter string) capi.ConfigEntry {
 		BalanceInboundConnections: in.Spec.BalanceInboundConnections,
 		RateLimits:                in.Spec.RateLimits.toConsul(),
 		EnvoyExtensions:           in.Spec.EnvoyExtensions.toConsul(),
+		ForwardedClientCert:       in.Spec.ForwardedClientCert.toConsul(),
 	}
 }
 
@@ -507,6 +583,7 @@ func (in *ServiceDefaults) Validate(consulMeta common.ConsulMeta) error {
 	allErrs = append(allErrs, in.Spec.Expose.validate(path.Child("expose"))...)
 	allErrs = append(allErrs, in.Spec.RateLimits.validate(path.Child("rateLimits"))...)
 	allErrs = append(allErrs, in.Spec.EnvoyExtensions.validate(path.Child("envoyExtensions"))...)
+	allErrs = append(allErrs, in.Spec.ForwardedClientCert.validate(path.Child("forwardedClientCert"), consulMeta)...)
 
 	if len(allErrs) > 0 {
 		return apierrors.NewInvalid(
@@ -711,6 +788,14 @@ func (in *ServiceDefaults) MatchesConsul(candidate capi.ConfigEntry) bool {
 		cmp.FilterPath(func(path cmp.Path) bool {
 			return path.String() == "UpstreamConfig.Overrides.Partition"
 		}, cmp.Transformer("NormalizePartition", normalizeEmptyToDefault)),
+		// Consul fills in the namespace and partition of a trusted source from
+		// the service when they are left empty.
+		cmp.FilterPath(func(path cmp.Path) bool {
+			return path.String() == "ForwardedClientCert.TrustedSources.Namespace"
+		}, cmp.Transformer("NormalizeForwardedClientCertNamespace", normalizeEmptyToDefault)),
+		cmp.FilterPath(func(path cmp.Path) bool {
+			return path.String() == "ForwardedClientCert.TrustedSources.Partition"
+		}, cmp.Transformer("NormalizeForwardedClientCertPartition", normalizeEmptyToDefault)),
 		cmp.Comparer(transparentProxyConfigComparer),
 	}
 

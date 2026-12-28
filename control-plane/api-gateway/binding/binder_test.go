@@ -296,7 +296,7 @@ func TestBinder_Lifecycle(t *testing.T) {
 						Type:    "InsecureFrontendValidationMode",
 						Status:  metav1.ConditionTrue,
 						Reason:  "ConfigurationChanged",
-						Message: "AllowInsecureFallback is configured but is not safely supported by this Consul version",
+						Message: "AllowInsecureFallback is configured; client certificate authorization is delegated to backends",
 					}},
 				}),
 			}),
@@ -3239,4 +3239,65 @@ func generateTestCertificate(t *testing.T, namespace, name string) (*api.FileSys
 	certificate := (common.ResourceTranslator{}).ToFileSystemCertificate(secret)
 
 	return certificate, secret
+}
+
+func TestBinder_InsecureFrontendValidationModeCondition(t *testing.T) {
+	caRef := []gwv1.ObjectReference{{Kind: "ConfigMap", Name: "client-ca"}}
+	tlsFor := func(mode gwv1.FrontendValidationModeType, perPort bool) gwv1.GatewaySpec {
+		validation := &gwv1.FrontendTLSValidation{Mode: mode, CACertificateRefs: caRef}
+		frontend := &gwv1.FrontendTLSConfig{}
+		if perPort {
+			frontend.PerPort = []gwv1.TLSPortConfig{{Port: 8443, TLS: gwv1.TLSConfig{Validation: validation}}}
+		} else {
+			frontend.Default = gwv1.TLSConfig{Validation: validation}
+		}
+		return gwv1.GatewaySpec{TLS: &gwv1.GatewayTLSConfig{Frontend: frontend}}
+	}
+	staleCondition := metav1.Condition{
+		Type:   string(gwv1.GatewayConditionInsecureFrontendValidationMode),
+		Status: metav1.ConditionTrue,
+		Reason: string(gwv1.GatewayReasonConfigurationChanged),
+	}
+
+	for name, tc := range map[string]struct {
+		spec     gwv1.GatewaySpec
+		stale    bool
+		expected bool
+	}{
+		"fallback default sets condition":        {spec: tlsFor(gwv1.AllowInsecureFallback, false), expected: true},
+		"fallback per port sets condition":       {spec: tlsFor(gwv1.AllowInsecureFallback, true), expected: true},
+		"valid only does not set condition":      {spec: tlsFor(gwv1.AllowValidOnly, false)},
+		"valid only clears stale condition":      {spec: tlsFor(gwv1.AllowValidOnly, false), stale: true},
+		"no frontend tls clears stale condition": {spec: gwv1.GatewaySpec{}, stale: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			status := gwv1.GatewayStatus{}
+			if tc.stale {
+				status.Conditions = []metav1.Condition{staleCondition}
+			}
+			config := controlledBinder(BinderConfig{Gateway: gatewayWithFinalizerStatus(tc.spec, status)})
+			config.Resources = newTestResourceMap(t, resourceMapResources{gateways: []gwv1.Gateway{config.Gateway}})
+			config.Logger = logrtest.NewTestLogger(t)
+			config.GatewayClassConfig = &v1alpha1.GatewayClassConfig{}
+			serializeGatewayClassConfig(&config.Gateway, config.GatewayClassConfig)
+
+			ops := NewBinder(config).Snapshot().Kubernetes.StatusUpdates.Operations()
+			require.Len(t, ops, 1)
+			conditions := ops[0].(*gwv1.Gateway).Status.Conditions
+
+			var found *metav1.Condition
+			for i := range conditions {
+				if conditions[i].Type == string(gwv1.GatewayConditionInsecureFrontendValidationMode) {
+					found = &conditions[i]
+				}
+			}
+			if !tc.expected {
+				require.Nil(t, found)
+				return
+			}
+			require.NotNil(t, found)
+			require.Equal(t, metav1.ConditionTrue, found.Status)
+			require.Equal(t, string(gwv1.GatewayReasonConfigurationChanged), found.Reason)
+		})
+	}
 }

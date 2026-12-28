@@ -515,9 +515,7 @@ func validateFrontendTLS(gateway gwv1.Gateway, listener gwv1.Listener, resources
 	if validation == nil {
 		return nil, nil
 	}
-	if common.FrontendValidationMode(validation) == gwv1.AllowInsecureFallback {
-		return errListenerNoValidCACertificate, errListenerInvalidCACertificateRef
-	}
+	// Both AllowValidOnly and AllowInsecureFallback need exactly one resolvable CA.
 	if len(validation.CACertificateRefs) != 1 {
 		return errListenerNoValidCACertificate, errListenerInvalidCACertificateRef
 	}

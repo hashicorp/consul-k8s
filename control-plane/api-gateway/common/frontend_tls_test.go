@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	logrtest "github.com/go-logr/logr/testr"
 	"github.com/hashicorp/consul/api"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -109,6 +110,77 @@ func TestFrontendTLSMissingCAKeepsPortBlocked(t *testing.T) {
 	got := (ResourceTranslator{}).frontendTLS(gateway, &ResourceMap{}, nil)
 	require.Nil(t, got.ValidationForPort(443))
 	require.Equal(t, &api.APIGatewayFrontendTLSValidation{Mode: api.APIGatewayFrontendValidationDenyAll}, got.ValidationForPort(8443))
+}
+
+func TestFrontendTLSTranslatesBothValidationModes(t *testing.T) {
+	now := time.Now().UTC()
+	ca := testCACertificate(t, "ca", now.Add(-time.Hour), now.Add(time.Hour), true)
+
+	for _, mode := range []gwv1.FrontendValidationModeType{gwv1.AllowValidOnly, gwv1.AllowInsecureFallback} {
+		t.Run(string(mode), func(t *testing.T) {
+			policy := &gwv1.FrontendTLSValidation{
+				Mode:              mode,
+				CACertificateRefs: []gwv1.ObjectReference{{Kind: "ConfigMap", Name: "client-ca"}},
+			}
+			gateway := gwv1.Gateway{
+				ObjectMeta: metav1.ObjectMeta{Name: "gw", Namespace: "default"},
+				Spec: gwv1.GatewaySpec{TLS: &gwv1.GatewayTLSConfig{
+					Frontend: &gwv1.FrontendTLSConfig{Default: gwv1.TLSConfig{Validation: policy}},
+				}},
+			}
+			resources := NewResourceMap(ResourceTranslator{}, mockReferenceValidator{}, logrtest.New(t))
+			resources.AddFrontendCA(corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{Name: "client-ca", Namespace: "default"},
+				Data:       map[string]string{FrontendCACertificateKey: string(ca)},
+			})
+
+			got := (ResourceTranslator{}).frontendTLS(gateway, resources, nil).ValidationForPort(443)
+			require.NotNil(t, got)
+			require.Equal(t, api.APIGatewayFrontendValidationMode(mode), got.Mode)
+			require.Len(t, got.CACertificateRefs, 1)
+		})
+	}
+}
+
+func TestFrontendTLSInsecureFallbackFailsClosedWhenUnresolved(t *testing.T) {
+	now := time.Now().UTC()
+	expired := testCACertificate(t, "expired", now.Add(-2*time.Hour), now.Add(-time.Hour), true)
+	deny := &api.APIGatewayFrontendTLSValidation{Mode: api.APIGatewayFrontendValidationDenyAll}
+
+	for name, tc := range map[string]struct {
+		refs      []gwv1.ObjectReference
+		configMap *corev1.ConfigMap
+	}{
+		"no CA reference":        {},
+		"multiple CA references": {refs: []gwv1.ObjectReference{{Kind: "ConfigMap", Name: "a"}, {Kind: "ConfigMap", Name: "b"}}},
+		"missing ConfigMap":      {refs: []gwv1.ObjectReference{{Kind: "ConfigMap", Name: "a"}}},
+		"unsupported kind":       {refs: []gwv1.ObjectReference{{Kind: "Secret", Name: "a"}}},
+		"expired CA": {
+			refs: []gwv1.ObjectReference{{Kind: "ConfigMap", Name: "a"}},
+			configMap: &corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+				Data:       map[string]string{FrontendCACertificateKey: string(expired)},
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gateway := gwv1.Gateway{
+				ObjectMeta: metav1.ObjectMeta{Name: "gw", Namespace: "default"},
+				Spec: gwv1.GatewaySpec{TLS: &gwv1.GatewayTLSConfig{Frontend: &gwv1.FrontendTLSConfig{
+					Default: gwv1.TLSConfig{Validation: &gwv1.FrontendTLSValidation{
+						Mode:              gwv1.AllowInsecureFallback,
+						CACertificateRefs: tc.refs,
+					}},
+				}}},
+			}
+			resources := NewResourceMap(ResourceTranslator{}, mockReferenceValidator{}, logrtest.New(t))
+			if tc.configMap != nil {
+				resources.AddFrontendCA(*tc.configMap)
+			}
+			got := (ResourceTranslator{}).frontendTLS(gateway, resources, nil).ValidationForPort(443)
+			require.Equal(t, deny, got)
+		})
+	}
 }
 
 func testCACertificate(t *testing.T, commonName string, notBefore, notAfter time.Time, isCA bool) []byte {

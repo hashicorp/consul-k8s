@@ -273,11 +273,11 @@ func (b *Binder) Snapshot() *Snapshot {
 		})
 		if gatewayUsesInsecureFrontendValidation(b.config.Gateway) {
 			status.Conditions, _ = setCondition(status.Conditions, metav1.Condition{
-				Type:               "InsecureFrontendValidationMode",
+				Type:               string(gwv1.GatewayConditionInsecureFrontendValidationMode),
 				Status:             metav1.ConditionTrue,
-				Reason:             "ConfigurationChanged",
+				Reason:             string(gwv1.GatewayReasonConfigurationChanged),
 				ObservedGeneration: b.config.Gateway.Generation,
-				Message:            "AllowInsecureFallback is configured but is not safely supported by this Consul version",
+				Message:            "AllowInsecureFallback is configured; client certificate authorization is delegated to backends",
 				LastTransitionTime: timeFunc(),
 			})
 		}
