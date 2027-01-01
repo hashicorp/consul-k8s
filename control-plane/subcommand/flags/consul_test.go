@@ -20,6 +20,22 @@ func TestConsulFlags_Flags(t *testing.T) {
 		env      map[string]string
 		expFlags *ConsulFlags
 	}{
+		"login meta value with equals": {
+			env: map[string]string{
+				LoginMetaEnvVar: "key=value=with=equals",
+			},
+			expFlags: &ConsulFlags{
+				APITimeout: 5 * time.Second,
+				ConsulACLFlags: ConsulACLFlags{
+					ConsulLogin: ConsulLoginFlags{
+						BearerTokenFile: "/var/run/secrets/kubernetes.io/serviceaccount/token",
+						Meta: map[string]string{
+							"key": "value=with=equals",
+						},
+					},
+				},
+			},
+		},
 		"env vars": {
 			env: map[string]string{
 				AddressesEnvVar:  "consul.address",
