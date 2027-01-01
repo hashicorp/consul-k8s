@@ -96,7 +96,7 @@ func (f *ConsulFlags) Flags() *flag.FlagSet {
 		// Parse meta from env var.
 		metaKeyValuePairs := strings.Split(consulLoginMetaFromEnv, ",")
 		for _, metaKeyValue := range metaKeyValuePairs {
-			kvList := strings.Split(metaKeyValue, "=")
+			kvList := strings.SplitN(metaKeyValue, "=", 2)
 			// We want to skip setting meta from env var if the key-value pairs are not provided correctly.
 			if len(kvList) == 2 {
 				if f.ConsulLogin.Meta == nil {
